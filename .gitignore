@@ -1,0 +1,24 @@
+# Credentials and local environment
+.env
+.env.*
+*.local
+
+# Manifest, order, and revenue input data
+*.csv
+*.CSV
+*.xlsx
+*.XLSX
+
+# Build output
+/target/
+/bin/
+
+# IDE and OS metadata
+.idea/
+.classpath
+.project
+.settings/
+.DS_Store
+
+# Local modernization workflow output
+/.github/modernize/
