@@ -15,12 +15,14 @@ final class LouisianaDieselPrice {
     private final String apiKey;
     private final HttpClient httpClient;
 
+    /** Creates a client with a standard HTTP connection and request timeout policy. */
     LouisianaDieselPrice(String apiKey) {
         this(apiKey, HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(15))
                 .build());
     }
 
+    /** Validates the key and accepts an injectable HTTP client for tests or custom use. */
     LouisianaDieselPrice(String apiKey, HttpClient httpClient) {
         if (apiKey == null || apiKey.isBlank()) {
             throw new IllegalStateException("OILPRICEAPI_KEY is not set.");
@@ -29,10 +31,15 @@ final class LouisianaDieselPrice {
         this.httpClient = httpClient;
     }
 
+    /** Creates a client from the OILPRICEAPI_KEY environment variable. */
     static LouisianaDieselPrice fromEnvironment() {
         return new LouisianaDieselPrice(System.getenv("OILPRICEAPI_KEY"));
     }
 
+    /**
+     * Fetches the latest Louisiana retail diesel series once and extracts its source metadata.
+     * HTTP, authentication, and malformed-response failures remain explicit.
+     */
     Price fetch() throws IOException, InterruptedException {
         HttpRequest request = HttpRequest.newBuilder(ENDPOINT)
                 .timeout(Duration.ofSeconds(30))
@@ -58,6 +65,7 @@ final class LouisianaDieselPrice {
         return new Price(price, unit, code, source, updatedAt);
     }
 
+    /** Recursively locates the JSON object containing a `price` field. */
     private static JsonObject findObjectContainingPrice(JsonElement element) {
         if (element == null || element.isJsonNull()) {
             return null;
@@ -86,6 +94,7 @@ final class LouisianaDieselPrice {
         return null;
     }
 
+    /** Extracts an API error message when available, otherwise reports the HTTP status. */
     private static String errorMessage(int statusCode, JsonElement payload) {
         if (payload != null && payload.isJsonObject()) {
             JsonObject object = payload.getAsJsonObject();
@@ -99,6 +108,7 @@ final class LouisianaDieselPrice {
         return "OilPriceAPI request failed with HTTP " + statusCode + ".";
     }
 
+    /** Reads optional JSON metadata without failing on a missing or null field. */
     private static String stringValue(JsonObject object, String key, String fallback) {
         return object.has(key) && !object.get(key).isJsonNull()
                 ? object.get(key).getAsString()
@@ -107,12 +117,14 @@ final class LouisianaDieselPrice {
 
     record Price(double pricePerGallon, String unit, String code, String source, String updatedAt) {
         @Override
+        /** Formats the standalone command's Louisiana diesel result. */
         public String toString() {
             String updated = updatedAt.isEmpty() ? "" : " (updated " + updatedAt + ")";
             return String.format("Louisiana diesel: $%.4f/%s%s [%s]", pricePerGallon, unit, updated, source);
         }
     }
 
+    /** Fetches and prints the current Louisiana diesel price from the environment key. */
     public static void main(String[] args) throws Exception {
         System.out.println(fromEnvironment().fetch());
     }

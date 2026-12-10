@@ -51,6 +51,7 @@ public class App extends JFrame {
             new Object[] { "Route", "Date", "Driver", "Stops", "Stop time", "Miles", "Drive time", "Total time",
                     "Revenue", "Cost", "Profit", "All profitable stops" },
             0) {
+        /** Keeps route report cells read-only. */
         @Override
         public boolean isCellEditable(int row, int column) {
             return false;
@@ -59,6 +60,7 @@ public class App extends JFrame {
     private final DefaultTableModel stopTableModel = new DefaultTableModel(
             new Object[] { "Customer", "Address", "HAWB / MAWB", "Service type(s)", "Records", "Stop time",
                     "Drive distance", "Drive time", "Revenue", "Profit" }, 0) {
+        /** Keeps route stop cells read-only. */
         @Override
         public boolean isCellEditable(int row, int column) {
             return false;
@@ -66,6 +68,7 @@ public class App extends JFrame {
     };
     private final DefaultTableModel customerTableModel = new DefaultTableModel(
             new Object[] { "Customer", "Cost", "Revenue", "Estimated profit" }, 0) {
+        /** Keeps customer summary cells read-only. */
         @Override
         public boolean isCellEditable(int row, int column) {
             return false;
@@ -74,6 +77,7 @@ public class App extends JFrame {
     private final DefaultTableModel customerShipmentTableModel = new DefaultTableModel(
             new Object[] { "Customer", "Address", "HAWB / MAWB", "Service type(s)", "Records", "Stop time",
                     "Drive distance", "Drive time", "Revenue", "Profit" }, 0) {
+        /** Keeps customer shipment cells read-only. */
         @Override
         public boolean isCellEditable(int row, int column) {
             return false;
@@ -94,6 +98,7 @@ public class App extends JFrame {
     private LouisianaDieselPrice.Price currentDieselPrice;
     private Map<String, List<CustomerShipment>> customerShipmentsByName = new HashMap<>();
 
+    /** Builds the Swing UI, configures sorting/colors, and connects route/customer selections. */
     public App() {
         super("Route Profitability Estimator");
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
@@ -201,6 +206,7 @@ public class App extends JFrame {
         page.add(totalsLabel, BorderLayout.SOUTH);
     }
 
+    /** Opens a chooser for a CSV or XLSX route manifest. */
     private void chooseFile() {
         JFileChooser chooser = new JFileChooser();
         chooser.setFileFilter(new FileNameExtensionFilter("Manifest files (CSV, XLSX)", "csv", "xlsx"));
@@ -209,13 +215,19 @@ public class App extends JFrame {
         }
     }
 
+    /** Loads one manifest without a companion revenue file. */
     private void loadManifest(Path path) {
         loadManifest(path, null);
     }
 
+    /**
+     * Parses and routes a manifest on a worker thread, fetching diesel once for the sheet.
+     * UI state remains usable when Google or fuel APIs are unavailable.
+     */
     private void loadManifest(Path path, Path revenuePathToLoadAfterward) {
         statusLabel.setText("Reading " + path.getFileName() + " and calculating routes...");
         new SwingWorker<ImportResult, Void>() {
+            /** Performs file parsing and both external API calls away from the Swing UI thread. */
             @Override
             protected ImportResult doInBackground() throws Exception {
                 List<ManifestImporter.RouteSummary> routes = ManifestImporter.read(path);
@@ -247,6 +259,7 @@ public class App extends JFrame {
                 return new ImportResult(routes, estimates, dieselPrice, routingError, dieselError);
             }
 
+            /** Publishes parsed routes, calculations, warnings, and totals to the UI. */
             @Override
             protected void done() {
                 try {
@@ -367,6 +380,7 @@ public class App extends JFrame {
         }.execute();
     }
 
+    /** Opens a chooser for the HAWB/MAWB revenue report. */
     private void chooseRevenueFile() {
         JFileChooser chooser = new JFileChooser();
         chooser.setFileFilter(new FileNameExtensionFilter("Revenue reports (CSV)", "csv"));
@@ -375,16 +389,19 @@ public class App extends JFrame {
         }
     }
 
+    /** Matches a revenue report to the loaded manifest and refreshes all profitability views. */
     private void loadRevenue(Path path) {
         statusLabel.setText("Matching revenue from " + path.getFileName() + "...");
         importRevenueButton.setEnabled(false);
         List<ManifestImporter.RouteSummary> routesSnapshot = List.copyOf(loadedRoutes);
         new SwingWorker<List<RevenueImporter.RouteRevenue>, Void>() {
+            /** Allocates revenue for the saved route snapshot off the Swing UI thread. */
             @Override
             protected List<RevenueImporter.RouteRevenue> doInBackground() throws Exception {
                 return RevenueImporter.allocate(path, routesSnapshot);
             }
 
+            /** Applies revenue/profit results and reports match warnings or import errors. */
             @Override
             protected void done() {
                 try {
@@ -418,6 +435,7 @@ public class App extends JFrame {
         }.execute();
     }
 
+    /** Writes route revenue/profit into the table and calculates the per-stop profitability check. */
     private void applyRouteRevenue() {
         for (int routeIndex = 0; routeIndex < routeRevenues.size() && routeIndex < tableModel.getRowCount();
                 routeIndex++) {
@@ -446,6 +464,10 @@ public class App extends JFrame {
         }
     }
 
+    /**
+     * Checks matched stops for negative profitability, ignoring stops with estimated revenue.
+     * Returns Pending when routing, fuel, or revenue data is insufficient.
+     */
     private CheckValue calculateRouteStopCheck(int routeIndex) {
         if (routeIndex >= routeRevenues.size()
                 || routeIndex >= routeEstimates.size()
@@ -479,12 +501,14 @@ public class App extends JFrame {
         return CheckValue.of(unprofitable == 0, evaluated, unprofitable);
     }
 
+    /** Totals matched and unmatched shipment counts for status reporting. */
     private static RevenueSummary summarizeRevenue(List<RevenueImporter.RouteRevenue> revenues) {
         int matched = revenues.stream().mapToInt(RevenueImporter.RouteRevenue::matchedShipments).sum();
         int unmatched = revenues.stream().mapToInt(RevenueImporter.RouteRevenue::unmatchedShipments).sum();
         return new RevenueSummary(matched, unmatched);
     }
 
+    /** Populates detailed stop rows for the selected route, including the depot return leg. */
     private void showStops(int routeIndex) {
         stopTableModel.setRowCount(0);
         if (routeIndex >= loadedRoutes.size()) {
@@ -539,6 +563,7 @@ public class App extends JFrame {
         }
     }
 
+    /** Applies shared table styling and enables header sorting. */
     private static void styleTable(JTable table) {
         table.setAutoCreateRowSorter(true);
         table.setRowHeight(32);
@@ -551,6 +576,7 @@ public class App extends JFrame {
         table.getTableHeader().setBackground(new Color(235, 240, 235));
     }
 
+    /** Installs numeric and financial-status comparators for every report table. */
     private void configureSorters() {
         TableRowSorter<DefaultTableModel> routeSorter = new TableRowSorter<>(tableModel);
         Comparator<SortableNumber> numericComparator = SortableNumber::compareTo;
@@ -598,6 +624,9 @@ public class App extends JFrame {
         customerShipmentTable.setRowSorter(customerShipmentSorter);
     }
 
+    /**
+     * Compares financial cells by amount, or by status first when Status / Color mode is active.
+     */
     private int compareFinancial(FinancialValue left, FinancialValue right) {
         if ("Status / Color".equals(financialSortMode.getSelectedItem())
                 && left.sortPriority() != right.sortPriority()) {
@@ -611,6 +640,7 @@ public class App extends JFrame {
     }
 
     @SuppressWarnings("unchecked")
+    /** Forces all financial tables to re-sort after the selected sort mode changes. */
     private void resortFinancialTables() {
         if (routeTable.getRowSorter() instanceof TableRowSorter<?> routeSorter) {
             ((TableRowSorter<DefaultTableModel>) routeSorter).allRowsChanged();
@@ -626,8 +656,10 @@ public class App extends JFrame {
         }
     }
 
+    /** Colors matched, estimated, negative, and pending financial values consistently. */
     private void configureFinancialCellColors() {
         DefaultTableCellRenderer renderer = new DefaultTableCellRenderer() {
+            /** Colors a financial/check cell from its model status while preserving selection styling. */
             @Override
             public java.awt.Component getTableCellRendererComponent(
                     JTable table, Object value, boolean isSelected, boolean hasFocus, int row, int column) {
@@ -662,6 +694,10 @@ public class App extends JFrame {
         customerShipmentTable.getColumnModel().getColumn(9).setCellRenderer(renderer);
     }
 
+    /**
+     * Aggregates stop cost/revenue by customer and indexes each customer's shipment rows
+     * in a HashMap for fast detail-table lookup.
+     */
     private void updateCustomerReport() {
         customerTableModel.setRowCount(0);
         customerShipmentTableModel.setRowCount(0);
@@ -718,6 +754,7 @@ public class App extends JFrame {
         }
     }
 
+    /** Populates the bottom customer tab with the selected customer's indexed shipment rows. */
     private void showCustomerShipments(String customer) {
         customerShipmentTableModel.setRowCount(0);
         for (CustomerShipment shipment : customerShipmentsByName.getOrDefault(customer, List.of())) {
@@ -755,6 +792,7 @@ public class App extends JFrame {
         private boolean hasRevenue;
         private boolean hasEstimatedRevenue;
 
+        /** Adds one stop to customer totals and tracks incomplete or estimated inputs. */
         void addStop(
                 ManifestImporter.StopSummary stop,
                 GoogleMapsRouter.LegEstimate leg,
@@ -774,6 +812,7 @@ public class App extends JFrame {
             }
         }
 
+        /** Returns aggregated customer revenue minus aggregated customer cost in cents. */
         long profitCents() {
             return revenueCents - costCents;
         }
@@ -785,6 +824,10 @@ public class App extends JFrame {
             RevenueImporter.StopRevenue revenue) {
     }
 
+    /**
+     * Calculates one stop's profit from its inbound leg, stop-service time, and matched revenue.
+     * Estimated revenue remains visibly marked in the returned value.
+     */
     private FinancialValue calculateStopProfit(
             ManifestImporter.StopSummary stop,
             GoogleMapsRouter.LegEstimate leg,
@@ -807,6 +850,7 @@ public class App extends JFrame {
                 profitCents >= 0 ? 1 : 0);
     }
 
+    /** Formats an integer minute count for compact table display. */
     private static String formatMinutes(int minutes) {
         int hours = minutes / 60;
         int remainingMinutes = minutes % 60;
@@ -816,6 +860,7 @@ public class App extends JFrame {
         return hours + " hr " + remainingMinutes + " min";
     }
 
+    /** Formats a second count as whole minutes and hours. */
     private static String formatDuration(long seconds) {
         long hours = seconds / 3600;
         long minutes = (seconds % 3600) / 60;
@@ -825,10 +870,12 @@ public class App extends JFrame {
         return hours + " hr " + minutes + " min";
     }
 
+    /** Converts meters to miles and formats the result to one decimal place. */
     private static String formatMiles(long meters) {
         return String.format(Locale.US, "%.1f mi", meters / 1609.344);
     }
 
+    /** Returns unique HAWB / MAWB pairs as a comma-separated table value. */
     private static String formatShipmentReferences(List<ManifestImporter.ShipmentReference> shipments) {
         return shipments.stream()
                 .distinct()
@@ -838,10 +885,15 @@ public class App extends JFrame {
                 .orElse("Missing");
     }
 
+    /** Replaces blank or dash shipment identifiers with a display-safe dash. */
     private static String displayIdentifier(String identifier) {
         return identifier == null || identifier.isBlank() || "-".equals(identifier) ? "-" : identifier;
     }
 
+    /**
+     * Calculates fuel, $0.25/mile vehicle cost, and $25/hour labor for a route or stop.
+     * Truck fuel efficiency is fixed at 8 miles per gallon.
+     */
     static double calculateDriverCost(long distanceMeters, long totalSeconds, double dieselPricePerGallon) {
         double miles = distanceMeters / 1609.344;
         double hours = totalSeconds / 3600.0;
@@ -849,6 +901,7 @@ public class App extends JFrame {
         return miles * (fuelCostPerMile + VEHICLE_COST_PER_MILE) + hours * DRIVER_COST_PER_HOUR;
     }
 
+    /** Formats an amount as US currency with two decimal places. */
     private static String formatMoney(double amount) {
         return String.format(Locale.US, "$%.2f", amount);
     }
@@ -863,15 +916,18 @@ public class App extends JFrame {
 
     private record CheckValue(boolean available, boolean passed, int evaluated, int failed)
             implements Comparable<CheckValue> {
+        /** Creates a not-yet-evaluable profitability check. */
         static CheckValue pending() {
             return new CheckValue(false, false, 0, 0);
         }
 
+        /** Creates a completed profitability check with evaluated/failing stop counts. */
         static CheckValue of(boolean passed, int evaluated, int failed) {
             return new CheckValue(true, passed, evaluated, failed);
         }
 
         @Override
+        /** Sorts failed, pending, or passed route checks consistently. */
         public int compareTo(CheckValue other) {
             if (available != other.available) {
                 return available ? 1 : -1;
@@ -883,6 +939,7 @@ public class App extends JFrame {
         }
 
         @Override
+        /** Renders PASS, FAIL with counts, or Pending. */
         public String toString() {
             return available ? (passed ? "PASS" : "FAIL (" + failed + "/" + evaluated + ")") : "Pending";
         }
@@ -896,15 +953,18 @@ public class App extends JFrame {
     }
 
     private record FinancialValue(long value, String display, FinancialStatus status, int sortPriority) {
+        /** Creates a sortable financial cell with its display text and color status. */
         static FinancialValue of(long value, String display, FinancialStatus status, int sortPriority) {
             return new FinancialValue(value, display, status, sortPriority);
         }
 
+        /** Creates a pending financial cell with an explicit sort priority. */
         static FinancialValue pending(int sortPriority) {
             return new FinancialValue(0, "Pending", FinancialStatus.PENDING, sortPriority);
         }
 
         @Override
+        /** Returns the display text used by the JTable renderer. */
         public String toString() {
             return display;
         }
@@ -912,19 +972,23 @@ public class App extends JFrame {
 
     private record SortableNumber(boolean pending, long value, String display)
             implements Comparable<SortableNumber> {
+        /** Creates a calculated numeric table value. */
         static SortableNumber of(long value, String display) {
             return new SortableNumber(false, value, display);
         }
 
+        /** Creates a pending numeric table value. */
         static SortableNumber pendingValue() {
             return new SortableNumber(true, 0, "Pending");
         }
 
+        /** Chooses a pending or calculated value from the same display model. */
         static SortableNumber pendingOr(boolean pending, long value, String display) {
             return pending ? pendingValue() : of(value, display);
         }
 
         @Override
+        /** Sorts by numeric value and places pending values last. */
         public int compareTo(SortableNumber other) {
             if (pending != other.pending) {
                 return pending ? 1 : -1;
@@ -933,6 +997,7 @@ public class App extends JFrame {
         }
 
         @Override
+        /** Returns the formatted numeric text. */
         public String toString() {
             return display;
         }
@@ -940,11 +1005,15 @@ public class App extends JFrame {
 
     private final class FileDropHandler extends TransferHandler {
         @Override
+        /** Accepts file-list drag operations while rejecting unsupported drop types. */
         public boolean canImport(TransferSupport support) {
             return support.isDataFlavorSupported(DataFlavor.javaFileListFlavor);
         }
 
         @Override
+        /**
+         * Detects dropped manifest/revenue files, imports manifests first, and rejects duplicates.
+         */
         public boolean importData(TransferSupport support) {
             if (!canImport(support)) {
                 return false;
@@ -979,6 +1048,7 @@ public class App extends JFrame {
             return false;
         }
 
+        /** Prevents a second file of the same role in one drop. */
         private static Path requireSingle(Path existing, Path next, String type) {
             if (existing != null) {
                 throw new IllegalArgumentException("Only one " + type + " file can be imported at a time.");
@@ -986,6 +1056,7 @@ public class App extends JFrame {
             return next;
         }
 
+        /** Classifies a dropped file from its extension and CSV header fields. */
         private static DroppedFileType detectDroppedFile(Path path) throws IOException {
             String filename = path.getFileName().toString().toLowerCase(Locale.ROOT);
             if (filename.endsWith(".xlsx")) {
@@ -1017,6 +1088,7 @@ public class App extends JFrame {
         REVENUE
     }
 
+    /** Launches the application on the Swing event-dispatch thread. */
     public static void main(String[] args) {
         try {
             UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());

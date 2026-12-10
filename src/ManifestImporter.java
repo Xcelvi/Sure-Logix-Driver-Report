@@ -55,9 +55,14 @@ final class ManifestImporter {
             "airport");
     private static final int NIKE_STOP_MINUTES = 70;
 
+    /** Utility class; instances are not needed. */
     private ManifestImporter() {
     }
 
+    /**
+     * Reads CSV or the first XLSX sheet, filters excluded routes, groups duplicate stops,
+     * and calculates stop minutes while retaining shipment and customer metadata.
+     */
     static List<RouteSummary> read(Path path) throws IOException {
         List<List<String>> rows = path.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".xlsx")
                 ? readWorkbook(path)
@@ -157,6 +162,7 @@ final class ManifestImporter {
         return List.copyOf(summaries);
     }
 
+    /** Checks the normalized driver against the configured case/punctuation-insensitive exclusions. */
     private static boolean isExcludedDriver(String driver) {
         String normalizedDriver = normalizeIdentity(driver);
         return EXCLUDED_DRIVERS.stream()
@@ -164,6 +170,7 @@ final class ManifestImporter {
                 .anyMatch(excluded -> normalizedDriver.equals(excluded) || normalizedDriver.startsWith(excluded));
     }
 
+    /** Checks an address or stop name against excluded stop keywords. */
     private static boolean isExcludedStop(String value) {
         String normalized = normalize(value);
         return EXCLUDED_STOP_KEYWORDS.stream()
@@ -171,6 +178,7 @@ final class ManifestImporter {
                 .anyMatch(normalized::contains);
     }
 
+    /** Excludes a route when its normalized name contains a configured keyword. */
     private static boolean isExcludedRoute(String routeName) {
         String normalized = normalize(routeName);
         return EXCLUDED_ROUTE_KEYWORDS.stream()
@@ -178,10 +186,12 @@ final class ManifestImporter {
                 .anyMatch(normalized::contains);
     }
 
+    /** Normalizes identity text and removes spaces for forgiving driver comparisons. */
     private static String normalizeIdentity(String value) {
         return normalize(value).replace(" ", "");
     }
 
+    /** Parses UTF-8 CSV after repairing literal quotes such as unescaped inch marks. */
     private static List<List<String>> readCsv(Path path) throws IOException {
         List<List<String>> rows = new ArrayList<>();
         String csv = escapeLiteralQuotes(Files.readString(path, StandardCharsets.UTF_8));
@@ -197,6 +207,7 @@ final class ManifestImporter {
         return rows;
     }
 
+    /** Escapes only embedded literal quotes while preserving true CSV field delimiters. */
     private static String escapeLiteralQuotes(String csv) {
         StringBuilder repaired = new StringBuilder(csv.length());
         boolean inQuotedField = false;
@@ -234,6 +245,7 @@ final class ManifestImporter {
         return repaired.toString();
     }
 
+    /** Determines whether a quote closes a field or should be treated as literal content. */
     private static boolean isClosingQuote(String csv, int quoteIndex) {
         int nextIndex = quoteIndex + 1;
         while (nextIndex < csv.length() && (csv.charAt(nextIndex) == ' ' || csv.charAt(nextIndex) == '\t')) {
@@ -243,6 +255,7 @@ final class ManifestImporter {
                 || csv.charAt(nextIndex) == '\n';
     }
 
+    /** Reads and formats every populated cell in the workbook's first sheet. */
     private static List<List<String>> readWorkbook(Path path) throws IOException {
         List<List<String>> rows = new ArrayList<>();
         DataFormatter formatter = new DataFormatter();
@@ -262,6 +275,7 @@ final class ManifestImporter {
         return rows;
     }
 
+    /** Builds a normalized header-to-column-index lookup. */
     private static Map<String, Integer> indexHeaders(List<String> headers) {
         Map<String, Integer> columns = new LinkedHashMap<>();
         for (int index = 0; index < headers.size(); index++) {
@@ -270,6 +284,7 @@ final class ManifestImporter {
         return columns;
     }
 
+    /** Returns a required column index or reports the missing manifest header. */
     private static int requireColumn(Map<String, Integer> columns, String name) {
         Integer index = columns.get(normalizeHeader(name));
         if (index == null) {
@@ -278,10 +293,12 @@ final class ManifestImporter {
         return index;
     }
 
+    /** Safely reads a row cell and returns blank for absent optional columns. */
     private static String value(List<String> row, int index) {
         return index < 0 || index >= row.size() || row.get(index) == null ? "" : row.get(index);
     }
 
+    /** Joins nonblank address components into one routable address string. */
     private static String joinAddress(String line, String city, String state, String zip) {
         return List.of(line, city, state, zip).stream()
                 .map(String::trim)
@@ -290,27 +307,33 @@ final class ManifestImporter {
                 .orElse("");
     }
 
+    /** Normalizes text for duplicate-address and keyword comparisons. */
     private static String normalize(String value) {
         return value.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+", " ").trim().replaceAll("\\s+", " ");
     }
 
+    /** Looks up configured stop minutes, using the 25-minute fallback for unknown services. */
     static int serviceMinutes(String serviceType) {
         String normalizedService = serviceType.trim().toLowerCase(Locale.ROOT);
         return SERVICE_STOP_MINUTES.getOrDefault(normalizedService, DEFAULT_STOP_MINUTES + 10);
     }
 
+    /** Applies the Nike 70-minute override before falling back to service timing. */
     private static int stopMinutes(String stopName, String serviceType) {
         return isNikeStop(stopName) ? NIKE_STOP_MINUTES : serviceMinutes(serviceType);
     }
 
+    /** Detects Nike anywhere in a normalized stop name. */
     private static boolean isNikeStop(String stopName) {
         return normalize(stopName).contains("nike");
     }
 
+    /** Removes spaces and punctuation from source header names. */
     private static String normalizeHeader(String value) {
         return value.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]", "");
     }
 
+    /** Returns true when all cells in a row are blank. */
     private static boolean isBlank(List<String> row) {
         return row.stream().allMatch(value -> value == null || value.isBlank());
     }
@@ -331,16 +354,19 @@ final class ManifestImporter {
         private String date = "";
         private String driver = "";
 
+        /** Starts a mutable route accumulator in manifest order. */
         private RouteBuilder(String name) {
             this.name = name;
         }
 
+        /** Retains the first nonblank route date. */
         private void setDateIfMissing(String value) {
             if (date.isEmpty() && !value.isBlank()) {
                 date = value.trim();
             }
         }
 
+        /** Retains the first nonblank route driver. */
         private void setDriverIfMissing(String value) {
             if (driver.isEmpty() && !value.isBlank()) {
                 driver = value.trim();
@@ -357,6 +383,9 @@ final class ManifestImporter {
         private int estimatedMinutes;
         private boolean nikeOverride;
 
+        /**
+         * Starts a stop accumulator with customer/service timing and the first shipment reference.
+         */
         private StopBuilder(String address, String customer, String stopName, String serviceType,
                 ShipmentReference shipment) {
             this.address = address;

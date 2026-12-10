@@ -33,9 +33,14 @@ final class RevenueImporter {
             Map.entry("pickup_delivery", new BigDecimal("200.84")),
             Map.entry("pickup_linehaul_del", new BigDecimal("210.30")));
 
+    /** Utility class; revenue allocation is performed through static methods. */
     private RevenueImporter() {
     }
 
+    /**
+     * Hash-indexes the revenue report by HAWB/MAWB, matches each route/stop,
+     * estimates missing charges with service medians, and records ambiguity warnings.
+     */
     static List<RouteRevenue> allocate(Path reportPath, List<ManifestImporter.RouteSummary> routes)
             throws IOException {
         Map<RevenueKey, BigDecimal> exactAmounts = new LinkedHashMap<>();
@@ -150,12 +155,16 @@ final class RevenueImporter {
         return results;
     }
 
+    /** Returns a normalized service median, defaulting to delivery_only for unknown services. */
     private static BigDecimal medianRevenue(String serviceType) {
         return SERVICE_MEDIAN_REVENUE.getOrDefault(
                 serviceType.trim().toLowerCase(Locale.ROOT),
                 SERVICE_MEDIAN_REVENUE.get("delivery_only"));
     }
 
+    /**
+     * Performs exact pair lookup first, then a HAWB-only fallback only for a unique MAWB.
+     */
     private static Match findAmount(RevenueKey requested, Map<RevenueKey, BigDecimal> exactAmounts,
             Map<String, List<Map.Entry<RevenueKey, BigDecimal>>> byHawb) {
         BigDecimal exact = exactAmounts.get(requested);
@@ -177,6 +186,7 @@ final class RevenueImporter {
         return new Match(matchedKey, candidates.get(0).getValue(), false);
     }
 
+    /** Parses currency text by removing dollar signs, commas, and surrounding whitespace. */
     private static BigDecimal parseMoney(String value) {
         if (value == null || value.isBlank() || "-".equals(value.trim())) {
             return BigDecimal.ZERO;
@@ -185,6 +195,7 @@ final class RevenueImporter {
         return new BigDecimal(normalized);
     }
 
+    /** Normalizes HAWB/MAWB values and treats a dash as a missing identifier. */
     static String normalizeIdentifier(String value) {
         return value == null ? "" : value.trim()
                 .replace("\u00a0", " ")
@@ -195,6 +206,7 @@ final class RevenueImporter {
 
     record RouteRevenue(BigDecimal amount, int matchedShipments, int unmatchedShipments,
             List<StopRevenue> stops, List<String> warnings) {
+        /** Finds this route's revenue allocation for a stop by address or shipment identity. */
         StopRevenue findStop(ManifestImporter.StopSummary stop) {
             for (StopRevenue stopRevenue : stops) {
                 if (stopRevenue.address().equals(stop.address())
@@ -206,6 +218,7 @@ final class RevenueImporter {
                     stop.shipments().size(), stop.shipments().size());
         }
 
+        /** Counts shipments in the route whose revenue came from a service median. */
         int estimatedShipments() {
             return stops.stream().mapToInt(StopRevenue::estimatedShipments).sum();
         }
@@ -216,10 +229,12 @@ final class RevenueImporter {
     }
 
     record RevenueKey(String hawb, String mawb) {
+        /** Creates a normalized hash key for exact revenue matching. */
         static RevenueKey of(String hawb, String mawb) {
             return new RevenueKey(normalizeIdentifier(hawb), normalizeIdentifier(mawb));
         }
 
+        /** Formats the key for user-visible discrepancy warnings. */
         String display() {
             return hawb + (mawb.isEmpty() ? "" : "/" + mawb);
         }

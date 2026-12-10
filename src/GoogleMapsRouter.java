@@ -27,12 +27,14 @@ final class GoogleMapsRouter {
     private final String apiKey;
     private final HttpClient httpClient;
 
+    /** Creates a router with a standard HTTP client and connection timeout. */
     GoogleMapsRouter(String apiKey) {
         this(apiKey, HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(15))
                 .build());
     }
 
+    /** Validates the API key and accepts an injectable HTTP client for testing. */
     GoogleMapsRouter(String apiKey, HttpClient httpClient) {
         if (apiKey == null || apiKey.isBlank()) {
             throw new IllegalStateException("GOOGLE_MAPS_API_KEY is not set.");
@@ -41,10 +43,15 @@ final class GoogleMapsRouter {
         this.httpClient = httpClient;
     }
 
+    /** Creates a router from the GOOGLE_MAPS_API_KEY environment variable. */
     static GoogleMapsRouter fromEnvironment() {
         return new GoogleMapsRouter(System.getenv("GOOGLE_MAPS_API_KEY"));
     }
 
+    /**
+     * Routes depot → stops → depot, deduplicates Google-resolved places, and merges
+     * duplicate stop metadata before recalculating the final path.
+     */
     RouteEstimate calculate(ManifestImporter.RouteSummary route) throws IOException, InterruptedException {
         List<String> stopAddresses = route.stops().stream()
                 .map(ManifestImporter.StopSummary::address)
@@ -62,6 +69,7 @@ final class GoogleMapsRouter {
                 finalRun.legs());
     }
 
+    /** Routes all addresses while splitting requests at Google's intermediate-waypoint limit. */
     private RouteRun calculateAddresses(List<String> stopAddresses) throws IOException, InterruptedException {
         List<String> nodes = new ArrayList<>();
         nodes.add(DEPOT_ADDRESS);
@@ -85,6 +93,10 @@ final class GoogleMapsRouter {
         return new RouteRun(legs, placeIds);
     }
 
+    /**
+     * Sends one traffic-aware driving request and converts its legs/place IDs into internal values.
+     * Missing metrics are accepted only for proven same-place zero-distance legs.
+     */
     private SegmentResult requestSegment(List<String> addresses) throws IOException, InterruptedException {
         JsonObject body = new JsonObject();
         body.add("origin", waypoint(addresses.get(0)));
@@ -138,18 +150,21 @@ final class GoogleMapsRouter {
         return new SegmentResult(legs, placeIds);
     }
 
+    /** Detects duplicate physical locations by Google place ID or normalized address. */
     private static boolean samePlace(String firstAddress, String secondAddress,
             String firstPlaceId, String secondPlaceId) {
         return firstPlaceId != null && firstPlaceId.equals(secondPlaceId)
                 || normalize(firstAddress).equals(normalize(secondAddress));
     }
 
+    /** Builds one address-based Google Routes waypoint. */
     private static JsonObject waypoint(String address) {
         JsonObject waypoint = new JsonObject();
         waypoint.addProperty("address", address);
         return waypoint;
     }
 
+    /** Extracts a readable Google API failure message. */
     private static String routeError(JsonObject payload, int statusCode) {
         JsonObject error = payload.getAsJsonObject("error");
         if (error != null && error.has("message")) {
@@ -158,6 +173,7 @@ final class GoogleMapsRouter {
         return "Google Maps request failed with HTTP " + statusCode + ".";
     }
 
+    /** Maps Google geocoding results back to origin/intermediate/destination positions. */
     private static List<String> parsePlaceIds(JsonObject payload, int nodeCount) {
         List<String> placeIds = new ArrayList<>(nodeCount);
         for (int index = 0; index < nodeCount; index++) {
@@ -180,10 +196,12 @@ final class GoogleMapsRouter {
         return placeIds;
     }
 
+    /** Safely reads a place ID from one geocoding result. */
     private static String placeId(JsonObject result) {
         return result != null && result.has("placeId") ? result.get("placeId").getAsString() : null;
     }
 
+    /** Copies segment place IDs into the corresponding positions of the full route. */
     private static void copyPlaceIds(List<String> destination, int segmentStart, List<String> source) {
         for (int index = 0; index < source.size(); index++) {
             String placeId = source.get(index);
@@ -193,6 +211,7 @@ final class GoogleMapsRouter {
         }
     }
 
+    /** Returns the first index for each unique address/place, excluding depot duplicates. */
     private static List<Integer> uniqueStopIndexes(List<String> addresses, List<String> nodePlaceIds) {
         if (nodePlaceIds.size() != addresses.size() + 2) {
             List<Integer> all = new ArrayList<>();
@@ -221,6 +240,7 @@ final class GoogleMapsRouter {
         return unique;
     }
 
+    /** Combines duplicate stop records after Google identifies them as the same place. */
     private static List<ManifestImporter.StopSummary> mergeStops(List<ManifestImporter.StopSummary> originalStops,
             List<Integer> uniqueIndexes, List<String> nodePlaceIds) {
         List<ManifestImporter.StopSummary> merged = uniqueIndexes.stream()
@@ -264,10 +284,12 @@ final class GoogleMapsRouter {
         return List.copyOf(merged);
     }
 
+    /** Merges comma-separated labels while removing duplicates. */
     private static String mergeText(String first, String second) {
         return String.join(", ", new LinkedHashSet<>(List.of(first, second)));
     }
 
+    /** Concatenates shipment references from merged physical stops. */
     private static List<ManifestImporter.ShipmentReference> mergeShipments(
             List<ManifestImporter.ShipmentReference> first,
             List<ManifestImporter.ShipmentReference> second) {
@@ -276,10 +298,12 @@ final class GoogleMapsRouter {
         return List.copyOf(merged);
     }
 
+    /** Creates a punctuation/spacing-independent address comparison key. */
     private static String normalize(String address) {
         return address.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]", "");
     }
 
+    /** Converts Google's seconds string, such as 185s, to a long value. */
     private static long parseDuration(String duration) {
         if (!duration.endsWith("s")) {
             throw new IllegalArgumentException("Google Maps returned an unsupported duration: " + duration);
@@ -287,6 +311,7 @@ final class GoogleMapsRouter {
         return Math.round(Double.parseDouble(duration.substring(0, duration.length() - 1)));
     }
 
+    /** Reads a required numeric response field or raises a descriptive metric error. */
     private static long requiredLong(JsonObject object, String property, String label) {
         if (!object.has(property)) {
             throw new IllegalArgumentException("Google Maps response is missing leg " + label + ".");
@@ -294,6 +319,7 @@ final class GoogleMapsRouter {
         return object.get(property).getAsLong();
     }
 
+    /** Reads a leg number, allowing an omitted zero only for same-place legs. */
     private static long legLong(JsonObject object, String property, String label, boolean allowZero) {
         if (allowZero && !object.has(property)) {
             return 0;
@@ -301,6 +327,7 @@ final class GoogleMapsRouter {
         return requiredLong(object, property, label);
     }
 
+    /** Reads leg duration, allowing omitted zero only for same-place legs. */
     private static long legDuration(JsonObject object, boolean allowZero) {
         if (allowZero && !object.has("duration")) {
             return 0;
@@ -308,6 +335,7 @@ final class GoogleMapsRouter {
         return parseDuration(requiredString(object, "duration", "duration"));
     }
 
+    /** Reads a required string response field or raises a descriptive metric error. */
     private static String requiredString(JsonObject object, String property, String label) {
         if (!object.has(property)) {
             throw new IllegalArgumentException("Google Maps response is missing leg " + label + ".");
@@ -320,10 +348,12 @@ final class GoogleMapsRouter {
 
     record RouteEstimate(ManifestImporter.RouteSummary route, List<ManifestImporter.StopSummary> stops,
             List<LegEstimate> legs) {
+        /** Sums driving distance across all route legs. */
         long totalDistanceMeters() {
             return legs.stream().mapToLong(LegEstimate::distanceMeters).sum();
         }
 
+        /** Sums driving duration across all route legs, including the depot return. */
         long totalDurationSeconds() {
             return legs.stream().mapToLong(LegEstimate::durationSeconds).sum();
         }
