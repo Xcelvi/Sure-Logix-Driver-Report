@@ -64,7 +64,7 @@ public class App extends JFrame {
         }
     };
     private final DefaultTableModel customerTableModel = new DefaultTableModel(
-            new Object[] { "Customer", "Cost", "Revenue", "Estimated profit" }, 0) {
+            new Object[] { "Customer", "Cost", "Revenue", "Revenue / stop", "Estimated profit", "Profit / stop" }, 0) {
         /** Keeps customer summary cells read-only. */
         @Override
         public boolean isCellEditable(int row, int column) {
@@ -81,7 +81,7 @@ public class App extends JFrame {
         }
     };
     private final DefaultTableModel historyCustomerTableModel = new DefaultTableModel(
-            new Object[] { "Customer", "Cost", "Revenue", "Estimated profit" }, 0) {
+            new Object[] { "Customer", "Cost", "Revenue", "Revenue / stop", "Estimated profit", "Profit / stop" }, 0) {
         @Override
         public boolean isCellEditable(int row, int column) {
             return false;
@@ -96,7 +96,8 @@ public class App extends JFrame {
         }
     };
     private final DefaultTableModel driverHistoryTableModel = new DefaultTableModel(
-            new Object[] { "Driver", "Routes", "Total time", "Cost", "Revenue", "Estimated profit" }, 0) {
+            new Object[] { "Driver", "Routes", "Total time", "Stops", "Cost", "Revenue", "Revenue / stop",
+                    "Estimated profit", "Profit / stop" }, 0) {
         @Override
         public boolean isCellEditable(int row, int column) {
             return false;
@@ -716,6 +717,10 @@ public class App extends JFrame {
                 (left, right) -> compareFinancial((FinancialValue) left, (FinancialValue) right));
         customerSorter.setComparator(3,
                 (left, right) -> compareFinancial((FinancialValue) left, (FinancialValue) right));
+        customerSorter.setComparator(4,
+                (left, right) -> compareFinancial((FinancialValue) left, (FinancialValue) right));
+        customerSorter.setComparator(5,
+                (left, right) -> compareFinancial((FinancialValue) left, (FinancialValue) right));
         customerTable.setRowSorter(customerSorter);
 
         TableRowSorter<DefaultTableModel> customerShipmentSorter =
@@ -736,6 +741,10 @@ public class App extends JFrame {
                 (left, right) -> compareFinancial((FinancialValue) left, (FinancialValue) right));
         historyCustomerSorter.setComparator(3,
                 (left, right) -> compareFinancial((FinancialValue) left, (FinancialValue) right));
+        historyCustomerSorter.setComparator(4,
+                (left, right) -> compareFinancial((FinancialValue) left, (FinancialValue) right));
+        historyCustomerSorter.setComparator(5,
+                (left, right) -> compareFinancial((FinancialValue) left, (FinancialValue) right));
         historyCustomerTable.setRowSorter(historyCustomerSorter);
 
         TableRowSorter<DefaultTableModel> historyShipmentSorter = new TableRowSorter<>(historyShipmentTableModel);
@@ -752,9 +761,14 @@ public class App extends JFrame {
         driverHistorySorter.setComparator(1, numericComparator);
         driverHistorySorter.setComparator(2, numericComparator);
         driverHistorySorter.setComparator(3, numericComparator);
-        driverHistorySorter.setComparator(4,
-                (left, right) -> compareFinancial((FinancialValue) left, (FinancialValue) right));
+        driverHistorySorter.setComparator(4, numericComparator);
         driverHistorySorter.setComparator(5,
+                (left, right) -> compareFinancial((FinancialValue) left, (FinancialValue) right));
+        driverHistorySorter.setComparator(6,
+                (left, right) -> compareFinancial((FinancialValue) left, (FinancialValue) right));
+        driverHistorySorter.setComparator(7,
+                (left, right) -> compareFinancial((FinancialValue) left, (FinancialValue) right));
+        driverHistorySorter.setComparator(8,
                 (left, right) -> compareFinancial((FinancialValue) left, (FinancialValue) right));
         driverHistoryTable.setRowSorter(driverHistorySorter);
 
@@ -851,14 +865,20 @@ public class App extends JFrame {
         stopsTable.getColumnModel().getColumn(9).setCellRenderer(renderer);
         customerTable.getColumnModel().getColumn(2).setCellRenderer(renderer);
         customerTable.getColumnModel().getColumn(3).setCellRenderer(renderer);
+        customerTable.getColumnModel().getColumn(4).setCellRenderer(renderer);
+        customerTable.getColumnModel().getColumn(5).setCellRenderer(renderer);
         customerShipmentTable.getColumnModel().getColumn(8).setCellRenderer(renderer);
         customerShipmentTable.getColumnModel().getColumn(9).setCellRenderer(renderer);
         historyCustomerTable.getColumnModel().getColumn(2).setCellRenderer(renderer);
         historyCustomerTable.getColumnModel().getColumn(3).setCellRenderer(renderer);
+        historyCustomerTable.getColumnModel().getColumn(4).setCellRenderer(renderer);
+        historyCustomerTable.getColumnModel().getColumn(5).setCellRenderer(renderer);
         historyShipmentTable.getColumnModel().getColumn(8).setCellRenderer(renderer);
         historyShipmentTable.getColumnModel().getColumn(9).setCellRenderer(renderer);
-        driverHistoryTable.getColumnModel().getColumn(4).setCellRenderer(renderer);
         driverHistoryTable.getColumnModel().getColumn(5).setCellRenderer(renderer);
+        driverHistoryTable.getColumnModel().getColumn(6).setCellRenderer(renderer);
+        driverHistoryTable.getColumnModel().getColumn(7).setCellRenderer(renderer);
+        driverHistoryTable.getColumnModel().getColumn(8).setCellRenderer(renderer);
         driverRouteHistoryTable.getColumnModel().getColumn(6).setCellRenderer(renderer);
         driverRouteHistoryTable.getColumnModel().getColumn(8).setCellRenderer(renderer);
     }
@@ -910,11 +930,35 @@ public class App extends JFrame {
                                 totals.hasEstimatedRevenue ? FinancialStatus.WARNING : FinancialStatus.POSITIVE,
                                 totals.hasEstimatedRevenue ? 0 : 1)
                         : FinancialValue.pending(1),
+                totals.hasRevenue
+                        ? FinancialValue.of(
+                                totals.stopCount == 0 ? 0 : Math.round(
+                                        (double) totals.revenueCents / totals.stopCount),
+                                totals.stopCount == 0 ? "Pending"
+                                        : formatMoney(totals.revenueCents / 100.0 / totals.stopCount)
+                                                + (totals.hasEstimatedRevenue ? " (est.)" : ""),
+                                totals.hasEstimatedRevenue ? FinancialStatus.WARNING : FinancialStatus.POSITIVE,
+                                totals.hasEstimatedRevenue ? 0 : 1)
+                        : FinancialValue.pending(1),
                 totals.hasRevenue && totals.hasCompleteCost
                         ? FinancialValue.of(
                                 totals.profitCents(),
                                 formatMoney(totals.profitCents() / 100.0)
                                         + (totals.hasEstimatedRevenue ? " (est.)" : ""),
+                                totals.hasEstimatedRevenue
+                                        ? FinancialStatus.WARNING
+                                        : totals.profitCents() >= 0
+                                                ? FinancialStatus.POSITIVE
+                                                : FinancialStatus.NEGATIVE,
+                                totals.profitCents() >= 0 ? 1 : 0)
+                        : FinancialValue.pending(1),
+                totals.hasRevenue && totals.hasCompleteCost
+                        ? FinancialValue.of(
+                                totals.stopCount == 0 ? 0 : Math.round(
+                                        (double) totals.profitCents() / totals.stopCount),
+                                totals.stopCount == 0 ? "Pending"
+                                        : formatMoney(totals.profitCents() / 100.0 / totals.stopCount)
+                                                + (totals.hasEstimatedRevenue ? " (est.)" : ""),
                                 totals.hasEstimatedRevenue
                                         ? FinancialStatus.WARNING
                                         : totals.profitCents() >= 0
@@ -987,6 +1031,7 @@ public class App extends JFrame {
                         SortableNumber.of(driverTotals.routeCount, Integer.toString(driverTotals.routeCount)),
                         SortableNumber.of(driverTotals.totalSeconds,
                                 formatDuration(driverTotals.totalSeconds)),
+                        SortableNumber.of(driverTotals.stopCount, Integer.toString(driverTotals.stopCount)),
                         SortableNumber.pendingOr(!driverTotals.costComplete, driverTotals.costCents,
                                 driverTotals.costComplete
                                         ? formatMoney(driverTotals.costCents / 100.0)
@@ -997,11 +1042,35 @@ public class App extends JFrame {
                                         + (driverTotals.estimated ? " (est.)" : ""),
                                 driverTotals.estimated ? FinancialStatus.WARNING : FinancialStatus.POSITIVE,
                                 driverTotals.estimated ? 0 : 1),
+                        FinancialValue.of(
+                                driverTotals.stopCount == 0 ? 0 : Math.round(
+                                        (double) driverTotals.revenueCents / driverTotals.stopCount),
+                                driverTotals.stopCount == 0 ? "Pending"
+                                        : formatMoney(driverTotals.revenueCents / 100.0
+                                                / driverTotals.stopCount)
+                                                + (driverTotals.estimated ? " (est.)" : ""),
+                                driverTotals.estimated ? FinancialStatus.WARNING : FinancialStatus.POSITIVE,
+                                driverTotals.estimated ? 0 : 1),
                         driverTotals.costComplete
                                 ? FinancialValue.of(
                                         driverTotals.profitCents(),
                                         formatMoney(driverTotals.profitCents() / 100.0)
                                                 + (driverTotals.estimated ? " (est.)" : ""),
+                                        driverTotals.estimated
+                                                ? FinancialStatus.WARNING
+                                                : driverTotals.profitCents() >= 0
+                                                        ? FinancialStatus.POSITIVE
+                                                        : FinancialStatus.NEGATIVE,
+                                        driverTotals.profitCents() >= 0 ? 1 : 0)
+                                : FinancialValue.pending(1),
+                        driverTotals.costComplete
+                                ? FinancialValue.of(
+                                        driverTotals.stopCount == 0 ? 0 : Math.round(
+                                                (double) driverTotals.profitCents() / driverTotals.stopCount),
+                                        driverTotals.stopCount == 0 ? "Pending"
+                                                : formatMoney(driverTotals.profitCents() / 100.0
+                                                        / driverTotals.stopCount)
+                                                        + (driverTotals.estimated ? " (est.)" : ""),
                                         driverTotals.estimated
                                                 ? FinancialStatus.WARNING
                                                 : driverTotals.profitCents() >= 0
@@ -1076,11 +1145,34 @@ public class App extends JFrame {
                                 + (customerTotals.estimated ? " (est.)" : ""),
                         customerTotals.estimated ? FinancialStatus.WARNING : FinancialStatus.POSITIVE,
                         customerTotals.estimated ? 0 : 1),
+                FinancialValue.of(
+                        customerTotals.stopCount == 0 ? 0 : Math.round(
+                                (double) customerTotals.revenueCents / customerTotals.stopCount),
+                        customerTotals.stopCount == 0 ? "Pending"
+                                : formatMoney(customerTotals.revenueCents / 100.0 / customerTotals.stopCount)
+                                        + (customerTotals.estimated ? " (est.)" : ""),
+                        customerTotals.estimated ? FinancialStatus.WARNING : FinancialStatus.POSITIVE,
+                        customerTotals.estimated ? 0 : 1),
                 customerTotals.costComplete
                         ? FinancialValue.of(
                                 customerTotals.profitCents(),
                                 formatMoney(customerTotals.profitCents() / 100.0)
                                         + (customerTotals.estimated ? " (est.)" : ""),
+                                customerTotals.estimated
+                                        ? FinancialStatus.WARNING
+                                        : customerTotals.profitCents() >= 0
+                                                ? FinancialStatus.POSITIVE
+                                                : FinancialStatus.NEGATIVE,
+                                customerTotals.profitCents() >= 0 ? 1 : 0)
+                        : FinancialValue.pending(1),
+                customerTotals.costComplete
+                        ? FinancialValue.of(
+                                customerTotals.stopCount == 0 ? 0 : Math.round(
+                                        (double) customerTotals.profitCents() / customerTotals.stopCount),
+                                customerTotals.stopCount == 0 ? "Pending"
+                                        : formatMoney(customerTotals.profitCents() / 100.0
+                                                / customerTotals.stopCount)
+                                                + (customerTotals.estimated ? " (est.)" : ""),
                                 customerTotals.estimated
                                         ? FinancialStatus.WARNING
                                         : customerTotals.profitCents() >= 0
@@ -1167,6 +1259,7 @@ public class App extends JFrame {
     private static final class CustomerTotals {
         private long costCents;
         private long revenueCents;
+        private int stopCount;
         private boolean hasCompleteCost = true;
         private boolean hasRevenue;
         private boolean hasEstimatedRevenue;
@@ -1177,6 +1270,7 @@ public class App extends JFrame {
                 GoogleMapsRouter.LegEstimate leg,
                 RevenueImporter.StopRevenue stopRevenue,
                 LouisianaDieselPrice.Price dieselPrice) {
+            stopCount++;
             if (leg == null || dieselPrice == null) {
                 hasCompleteCost = false;
             } else {
@@ -1200,11 +1294,13 @@ public class App extends JFrame {
     private static final class HistoricalCustomerTotals {
         private long costCents;
         private long revenueCents;
+        private int stopCount;
         private boolean costComplete = true;
         private boolean estimated;
 
         /** Adds one persisted routed stop to the historical customer aggregate. */
         void add(RouteHistoryStore.HistoricalShipment shipment) {
+            stopCount++;
             if (shipment.costCents() == null) {
                 costComplete = false;
             } else {
@@ -1222,6 +1318,7 @@ public class App extends JFrame {
 
     private static final class HistoricalDriverTotals {
         private int routeCount;
+        private int stopCount;
         private long totalSeconds;
         private long costCents;
         private long revenueCents;
@@ -1231,6 +1328,7 @@ public class App extends JFrame {
         /** Adds one persisted route to the historical driver aggregate. */
         void add(RouteHistoryStore.HistoricalRoute route) {
             routeCount++;
+            stopCount += route.stopCount();
             totalSeconds += route.totalSeconds();
             if (route.costCents() == null) {
                 costComplete = false;
