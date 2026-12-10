@@ -12,6 +12,9 @@
 # Build output
 /target/
 /bin/
+*.sqlite3
+*.sqlite
+*.db
 
 # IDE and OS metadata
 .idea/

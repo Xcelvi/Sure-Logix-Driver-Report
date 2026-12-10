@@ -5,6 +5,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.ResultSet;
 import java.util.List;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
@@ -162,6 +165,80 @@ class ManifestImporterTest {
         assertEquals(140, routes.get(0).stopMinutes());
         assertEquals(70, routes.get(0).stops().get(0).estimatedMinutes());
         assertEquals(70, routes.get(0).stops().get(1).estimatedMinutes());
+    }
+
+    @Test
+    void preservesRevenueRevisionsInSQLiteHistory() throws Exception {
+        Path manifest = temporaryDirectory.resolve("history-manifest.csv");
+        Files.writeString(manifest, """
+                Route Name,Drivers,Name,Customer,Line 1,HAWB,MAWB,Service Name
+                Route A,Driver,Stop,Customer A,10 Main St,ABC123,MAWB1,delivery_only
+                """);
+        Path firstRevenue = temporaryDirectory.resolve("revenue-v1.csv");
+        Files.writeString(firstRevenue, """
+                HAWB,MAWB,Total Charges
+                ABC123,MAWB1,$100.00
+                """);
+        Path secondRevenue = temporaryDirectory.resolve("revenue-v2.csv");
+        Files.writeString(secondRevenue, """
+                HAWB,MAWB,Total Charges
+                ABC123,MAWB1,$125.00
+                """);
+        List<ManifestImporter.RouteSummary> routes = ManifestImporter.read(manifest);
+        GoogleMapsRouter.RouteEstimate estimate = new GoogleMapsRouter.RouteEstimate(
+                routes.get(0),
+                routes.get(0).stops(),
+                List.of(
+                        new GoogleMapsRouter.LegEstimate("10 Main St", 1609, 600),
+                        new GoogleMapsRouter.LegEstimate("Depot", 1609, 600)));
+        RouteHistoryStore store = new RouteHistoryStore(temporaryDirectory.resolve("history.sqlite3"));
+        LouisianaDieselPrice.Price diesel = new LouisianaDieselPrice.Price(
+                5.0, "gallon", "DIESEL_RETAIL_STATE_LA_USD", "test", "2026-12-10");
+
+        String manifestId = store.saveManifest(manifest, routes, List.of(estimate), diesel);
+        String repeatedManifestId = store.saveManifest(manifest, routes, List.of(estimate), diesel);
+        assertEquals(manifestId, repeatedManifestId);
+        store.saveRevenue(firstRevenue, manifestId, RevenueImporter.allocate(firstRevenue, routes));
+        store.saveRevenue(firstRevenue, manifestId, RevenueImporter.allocate(firstRevenue, routes));
+        store.saveRevenue(secondRevenue, manifestId, RevenueImporter.allocate(secondRevenue, routes));
+        List<RouteHistoryStore.HistoricalShipment> history = store.loadHistoricalShipments();
+        assertEquals(1, history.size());
+        assertEquals(12500, history.get(0).revenueCents());
+        assertEquals("ABC123 / MAWB1", history.get(0).shipmentReferences());
+        List<RouteHistoryStore.HistoricalRoute> routeHistory = store.loadHistoricalRoutes();
+        assertEquals(1, routeHistory.size());
+        assertEquals("Driver", routeHistory.get(0).driverName());
+        assertEquals(2, routeHistory.get(0).revenueRevision());
+        assertEquals(12500, routeHistory.get(0).revenueCents());
+
+        try (Connection connection = DriverManager.getConnection(
+                "jdbc:sqlite:" + store.databasePath());
+                ResultSet revisionCount = connection.createStatement().executeQuery(
+                        "SELECT COUNT(*), MAX(revision_number) FROM revenue_imports");
+                ResultSet allocations = connection.createStatement().executeQuery(
+                        "SELECT amount_cents FROM stop_revenue_allocations ORDER BY amount_cents");
+                ResultSet latestRevenue = connection.createStatement().executeQuery(
+                        "SELECT revision_number, revenue_cents FROM latest_route_profitability");
+                ResultSet routedStops = connection.createStatement().executeQuery(
+                        "SELECT COUNT(*), MAX(distance_meters) FROM routed_stops");
+                ResultSet manifestImports = connection.createStatement().executeQuery(
+                        "SELECT COUNT(*) FROM manifest_imports")) {
+            assertEquals(true, manifestImports.next());
+            assertEquals(1, manifestImports.getInt(1));
+            assertEquals(true, revisionCount.next());
+            assertEquals(2, revisionCount.getInt(1));
+            assertEquals(2, revisionCount.getInt(2));
+            assertEquals(true, allocations.next());
+            assertEquals(10000, allocations.getLong(1));
+            assertEquals(true, allocations.next());
+            assertEquals(12500, allocations.getLong(1));
+            assertEquals(true, latestRevenue.next());
+            assertEquals(2, latestRevenue.getInt(1));
+            assertEquals(12500, latestRevenue.getLong(2));
+            assertEquals(true, routedStops.next());
+            assertEquals(1, routedStops.getInt(1));
+            assertEquals(1609, routedStops.getLong(2));
+        }
     }
 
     @Test

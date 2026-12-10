@@ -51,6 +51,36 @@ HAWB/MAWB entries are counted once per route so pickup and delivery records at t
 duplicate revenue. Ambiguous matches and keys appearing across multiple routes produce warnings
 that identify the affected route names.
 
+## Local History
+
+Every manifest import is stored in a local SQLite database with:
+
+- Original route, stop, customer, service, HAWB, and MAWB data
+- Google-resolved stops linked back to source manifest stops
+- Google Maps leg distance and duration
+- Diesel price and rate snapshot
+- Route cost calculation
+- Every revenue-report revision and its stop allocations
+- Route revenue and profit for each revision
+
+The database defaults to:
+
+```shell
+../data/history.sqlite3
+```
+
+From the `main` project folder, this resolves to the `data` folder beside `main` in the Sure Logix
+project folder. Set `SURE_LOGIX_DATA_DIR` to choose another local folder. Imported CSV/XLSX contents are not committed
+to Git, and API keys are never written to the database. New revenue reports are appended as revisions
+instead of replacing prior values; each historical revision remains queryable.
+
+Reimporting the exact same manifest file reuses its original history record and does not duplicate
+routes, stops, or shipments. Revenue reports are appended as new revisions when their contents
+change; importing the exact same revenue file reuses that revision.
+
+The `latest_route_profitability` view exposes the most recent revenue revision for each route, while
+the underlying tables retain earlier revisions for audits and later finalization.
+
 ## Folder Structure
 
 - `src`: production Java sources

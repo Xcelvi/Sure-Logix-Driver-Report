@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.HashMap;
+import java.sql.SQLException;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JFileChooser;
@@ -43,10 +44,6 @@ public class App extends JFrame {
     private static final Color MUTED = new Color(104, 119, 113);
     private static final Color GREEN = new Color(35, 105, 78);
     private static final Color CANVAS = new Color(245, 247, 244);
-    private static final double TRUCK_MILES_PER_GALLON = 8.0;
-    private static final double VEHICLE_COST_PER_MILE = 0.25;
-    private static final double DRIVER_COST_PER_HOUR = 25.0;
-
     private final DefaultTableModel tableModel = new DefaultTableModel(
             new Object[] { "Route", "Date", "Driver", "Stops", "Stop time", "Miles", "Drive time", "Total time",
                     "Revenue", "Cost", "Profit", "All profitable stops" },
@@ -83,10 +80,44 @@ public class App extends JFrame {
             return false;
         }
     };
+    private final DefaultTableModel historyCustomerTableModel = new DefaultTableModel(
+            new Object[] { "Customer", "Cost", "Revenue", "Estimated profit" }, 0) {
+        @Override
+        public boolean isCellEditable(int row, int column) {
+            return false;
+        }
+    };
+    private final DefaultTableModel historyShipmentTableModel = new DefaultTableModel(
+            new Object[] { "Customer", "Address", "HAWB / MAWB", "Service type(s)", "Records", "Stop time",
+                    "Drive distance", "Drive time", "Revenue", "Profit" }, 0) {
+        @Override
+        public boolean isCellEditable(int row, int column) {
+            return false;
+        }
+    };
+    private final DefaultTableModel driverHistoryTableModel = new DefaultTableModel(
+            new Object[] { "Driver", "Routes", "Total time", "Cost", "Revenue", "Estimated profit" }, 0) {
+        @Override
+        public boolean isCellEditable(int row, int column) {
+            return false;
+        }
+    };
+    private final DefaultTableModel driverRouteHistoryTableModel = new DefaultTableModel(
+            new Object[] { "Route", "Date", "Revenue revision", "Miles", "Drive time", "Total time",
+                    "Revenue", "Cost", "Profit", "Unmatched" }, 0) {
+        @Override
+        public boolean isCellEditable(int row, int column) {
+            return false;
+        }
+    };
     private final JTable routeTable = new JTable(tableModel);
     private final JTable stopsTable = new JTable(stopTableModel);
     private final JTable customerTable = new JTable(customerTableModel);
     private final JTable customerShipmentTable = new JTable(customerShipmentTableModel);
+    private final JTable historyCustomerTable = new JTable(historyCustomerTableModel);
+    private final JTable historyShipmentTable = new JTable(historyShipmentTableModel);
+    private final JTable driverHistoryTable = new JTable(driverHistoryTableModel);
+    private final JTable driverRouteHistoryTable = new JTable(driverRouteHistoryTableModel);
     private final JButton importRevenueButton = new JButton("Import revenue");
     private final JComboBox<String> financialSortMode = new JComboBox<>(
             new String[] { "Amount", "Status / Color" });
@@ -96,7 +127,10 @@ public class App extends JFrame {
     private List<GoogleMapsRouter.RouteEstimate> routeEstimates = List.of();
     private List<RevenueImporter.RouteRevenue> routeRevenues = List.of();
     private LouisianaDieselPrice.Price currentDieselPrice;
+    private String currentManifestImportId;
     private Map<String, List<CustomerShipment>> customerShipmentsByName = new HashMap<>();
+    private Map<String, List<RouteHistoryStore.HistoricalShipment>> historyShipmentsByCustomer = new HashMap<>();
+    private Map<String, List<RouteHistoryStore.HistoricalRoute>> historyRoutesByDriver = new HashMap<>();
 
     /** Builds the Swing UI, configures sorting/colors, and connects route/customer selections. */
     public App() {
@@ -151,12 +185,28 @@ public class App extends JFrame {
         styleTable(stopsTable);
         styleTable(customerTable);
         styleTable(customerShipmentTable);
+        styleTable(historyCustomerTable);
+        styleTable(historyShipmentTable);
+        styleTable(driverHistoryTable);
+        styleTable(driverRouteHistoryTable);
         configureSorters();
         configureFinancialCellColors();
         customerTable.getSelectionModel().addListSelectionListener(event -> {
             if (!event.getValueIsAdjusting() && customerTable.getSelectedRow() >= 0) {
                 int modelRow = customerTable.convertRowIndexToModel(customerTable.getSelectedRow());
                 showCustomerShipments((String) customerTableModel.getValueAt(modelRow, 0));
+            }
+        });
+        historyCustomerTable.getSelectionModel().addListSelectionListener(event -> {
+            if (!event.getValueIsAdjusting() && historyCustomerTable.getSelectedRow() >= 0) {
+                int modelRow = historyCustomerTable.convertRowIndexToModel(historyCustomerTable.getSelectedRow());
+                showHistoryShipments((String) historyCustomerTableModel.getValueAt(modelRow, 0));
+            }
+        });
+        driverHistoryTable.getSelectionModel().addListSelectionListener(event -> {
+            if (!event.getValueIsAdjusting() && driverHistoryTable.getSelectedRow() >= 0) {
+                int modelRow = driverHistoryTable.convertRowIndexToModel(driverHistoryTable.getSelectedRow());
+                showDriverHistoryRoutes((String) driverHistoryTableModel.getValueAt(modelRow, 0));
             }
         });
         routeTable.getSelectionModel().addListSelectionListener(event -> {
@@ -178,9 +228,27 @@ public class App extends JFrame {
         JSplitPane customerTables = new JSplitPane(JSplitPane.VERTICAL_SPLIT, customerScroll, customerShipmentScroll);
         customerTables.setResizeWeight(0.45);
         customerTables.setContinuousLayout(true);
+        JScrollPane historyCustomerScroll = new JScrollPane(historyCustomerTable);
+        historyCustomerScroll.setBorder(BorderFactory.createTitledBorder("Historical customer profitability"));
+        JScrollPane historyShipmentScroll = new JScrollPane(historyShipmentTable);
+        historyShipmentScroll.setBorder(BorderFactory.createTitledBorder("Historical shipments for customer"));
+        JSplitPane historyTables = new JSplitPane(JSplitPane.VERTICAL_SPLIT,
+                historyCustomerScroll, historyShipmentScroll);
+        historyTables.setResizeWeight(0.45);
+        historyTables.setContinuousLayout(true);
         JTabbedPane reports = new JTabbedPane();
         reports.addTab("Routes", tables);
         reports.addTab("Customers", customerTables);
+        reports.addTab("Customer History", historyTables);
+        JScrollPane driverHistoryScroll = new JScrollPane(driverHistoryTable);
+        driverHistoryScroll.setBorder(BorderFactory.createTitledBorder("Historical driver profitability"));
+        JScrollPane driverRouteHistoryScroll = new JScrollPane(driverRouteHistoryTable);
+        driverRouteHistoryScroll.setBorder(BorderFactory.createTitledBorder("Routes for selected driver"));
+        JSplitPane driverHistoryTables = new JSplitPane(
+                JSplitPane.VERTICAL_SPLIT, driverHistoryScroll, driverRouteHistoryScroll);
+        driverHistoryTables.setResizeWeight(0.42);
+        driverHistoryTables.setContinuousLayout(true);
+        reports.addTab("Driver History", driverHistoryTables);
 
         JPanel center = new JPanel(new BorderLayout(0, 12));
         center.setOpaque(false);
@@ -204,6 +272,7 @@ public class App extends JFrame {
         totalsLabel.setForeground(MUTED);
         page.add(center, BorderLayout.CENTER);
         page.add(totalsLabel, BorderLayout.SOUTH);
+        loadHistoryReport();
     }
 
     /** Opens a chooser for a CSV or XLSX route manifest. */
@@ -256,7 +325,16 @@ public class App extends JFrame {
                     }
                     routingError = exception.getMessage();
                 }
-                return new ImportResult(routes, estimates, dieselPrice, routingError, dieselError);
+                String manifestImportId = null;
+                String persistenceError = null;
+                try {
+                    manifestImportId = RouteHistoryStore.forUserData()
+                            .saveManifest(path, routes, estimates, dieselPrice);
+                } catch (SQLException exception) {
+                    persistenceError = exception.getMessage();
+                }
+                return new ImportResult(routes, estimates, dieselPrice, manifestImportId,
+                        routingError, dieselError, persistenceError);
             }
 
             /** Publishes parsed routes, calculations, warnings, and totals to the UI. */
@@ -268,6 +346,7 @@ public class App extends JFrame {
                     loadedRoutes = routes;
                     routeEstimates = result.routeEstimates();
                     currentDieselPrice = result.dieselPrice();
+                    currentManifestImportId = result.manifestImportId();
                     routeRevenues = List.of();
                     customerTableModel.setRowCount(0);
                     customerShipmentTableModel.setRowCount(0);
@@ -351,6 +430,10 @@ public class App extends JFrame {
                         statusLabel.setText(statusLabel.getText() + "; fuel pricing unavailable: "
                                 + result.dieselError());
                     }
+                    if (result.persistenceError() != null) {
+                        statusLabel.setText(statusLabel.getText() + "; history unavailable: "
+                                + result.persistenceError());
+                    }
                     totalsLabel.setText(routes.size() + " routes  |  " + totalStops + " stops  |  "
                             + formatMinutes(totalStopMinutes) + " estimated stop time  |  " + routingSummary
                             + (routeEstimates.isEmpty() ? ""
@@ -367,6 +450,7 @@ public class App extends JFrame {
                         routeTable.setRowSelectionInterval(0, 0);
                     }
                     updateCustomerReport();
+                    loadHistoryReport();
                     if (revenuePathToLoadAfterward != null && importRevenueButton.isEnabled()) {
                         loadRevenue(revenuePathToLoadAfterward);
                     }
@@ -394,24 +478,47 @@ public class App extends JFrame {
         statusLabel.setText("Matching revenue from " + path.getFileName() + "...");
         importRevenueButton.setEnabled(false);
         List<ManifestImporter.RouteSummary> routesSnapshot = List.copyOf(loadedRoutes);
-        new SwingWorker<List<RevenueImporter.RouteRevenue>, Void>() {
+        String manifestImportIdSnapshot = currentManifestImportId;
+        new SwingWorker<RevenueLoadResult, Void>() {
             /** Allocates revenue for the saved route snapshot off the Swing UI thread. */
             @Override
-            protected List<RevenueImporter.RouteRevenue> doInBackground() throws Exception {
-                return RevenueImporter.allocate(path, routesSnapshot);
+            protected RevenueLoadResult doInBackground() throws Exception {
+                List<RevenueImporter.RouteRevenue> revenues = RevenueImporter.allocate(path, routesSnapshot);
+                String revenueImportId = null;
+                String persistenceError = null;
+                if (manifestImportIdSnapshot != null) {
+                    try {
+                        revenueImportId = RouteHistoryStore.forUserData()
+                                .saveRevenue(path, manifestImportIdSnapshot, revenues);
+                    } catch (SQLException exception) {
+                        persistenceError = exception.getMessage();
+                    }
+                } else {
+                    persistenceError = "The manifest was not saved to history.";
+                }
+                return new RevenueLoadResult(revenues, revenueImportId, persistenceError);
             }
 
             /** Applies revenue/profit results and reports match warnings or import errors. */
             @Override
             protected void done() {
                 try {
-                    routeRevenues = get();
+                    RevenueLoadResult result = get();
+                    routeRevenues = result.routeRevenues();
                     applyRouteRevenue();
                     updateCustomerReport();
+                    loadHistoryReport();
+                    if (routeTable.getSelectedRow() >= 0) {
+                        showStops(routeTable.convertRowIndexToModel(routeTable.getSelectedRow()));
+                    }
                     RevenueSummary summary = summarizeRevenue(routeRevenues);
                     statusLabel.setText(path.getFileName() + " loaded  |  "
                             + summary.matched() + " shipments matched  |  "
                             + summary.unmatched() + " unmatched");
+                    if (result.persistenceError() != null) {
+                        statusLabel.setText(statusLabel.getText() + "; history unavailable: "
+                                + result.persistenceError());
+                    }
                     if (!routeRevenues.stream().allMatch(revenue -> revenue.warnings().isEmpty())) {
                         JOptionPane.showMessageDialog(App.this,
                                 routeRevenues.stream()
@@ -622,6 +729,48 @@ public class App extends JFrame {
         customerShipmentSorter.setComparator(9,
                 (left, right) -> compareFinancial((FinancialValue) left, (FinancialValue) right));
         customerShipmentTable.setRowSorter(customerShipmentSorter);
+
+        TableRowSorter<DefaultTableModel> historyCustomerSorter = new TableRowSorter<>(historyCustomerTableModel);
+        historyCustomerSorter.setComparator(1, numericComparator);
+        historyCustomerSorter.setComparator(2,
+                (left, right) -> compareFinancial((FinancialValue) left, (FinancialValue) right));
+        historyCustomerSorter.setComparator(3,
+                (left, right) -> compareFinancial((FinancialValue) left, (FinancialValue) right));
+        historyCustomerTable.setRowSorter(historyCustomerSorter);
+
+        TableRowSorter<DefaultTableModel> historyShipmentSorter = new TableRowSorter<>(historyShipmentTableModel);
+        for (int column : new int[] { 4, 5, 6, 7 }) {
+            historyShipmentSorter.setComparator(column, numericComparator);
+        }
+        historyShipmentSorter.setComparator(8,
+                (left, right) -> compareFinancial((FinancialValue) left, (FinancialValue) right));
+        historyShipmentSorter.setComparator(9,
+                (left, right) -> compareFinancial((FinancialValue) left, (FinancialValue) right));
+        historyShipmentTable.setRowSorter(historyShipmentSorter);
+
+        TableRowSorter<DefaultTableModel> driverHistorySorter = new TableRowSorter<>(driverHistoryTableModel);
+        driverHistorySorter.setComparator(1, numericComparator);
+        driverHistorySorter.setComparator(2, numericComparator);
+        driverHistorySorter.setComparator(3, numericComparator);
+        driverHistorySorter.setComparator(4,
+                (left, right) -> compareFinancial((FinancialValue) left, (FinancialValue) right));
+        driverHistorySorter.setComparator(5,
+                (left, right) -> compareFinancial((FinancialValue) left, (FinancialValue) right));
+        driverHistoryTable.setRowSorter(driverHistorySorter);
+
+        TableRowSorter<DefaultTableModel> driverRouteSorter =
+                new TableRowSorter<>(driverRouteHistoryTableModel);
+        driverRouteSorter.setComparator(2, numericComparator);
+        driverRouteSorter.setComparator(3, numericComparator);
+        driverRouteSorter.setComparator(4, numericComparator);
+        driverRouteSorter.setComparator(5, numericComparator);
+        driverRouteSorter.setComparator(6,
+                (left, right) -> compareFinancial((FinancialValue) left, (FinancialValue) right));
+        driverRouteSorter.setComparator(7, numericComparator);
+        driverRouteSorter.setComparator(8,
+                (left, right) -> compareFinancial((FinancialValue) left, (FinancialValue) right));
+        driverRouteSorter.setComparator(9, numericComparator);
+        driverRouteHistoryTable.setRowSorter(driverRouteSorter);
     }
 
     /**
@@ -653,6 +802,18 @@ public class App extends JFrame {
         }
         if (customerShipmentTable.getRowSorter() instanceof TableRowSorter<?> shipmentSorter) {
             ((TableRowSorter<DefaultTableModel>) shipmentSorter).allRowsChanged();
+        }
+        if (historyCustomerTable.getRowSorter() instanceof TableRowSorter<?> historySorter) {
+            ((TableRowSorter<DefaultTableModel>) historySorter).allRowsChanged();
+        }
+        if (historyShipmentTable.getRowSorter() instanceof TableRowSorter<?> historyShipmentSorter) {
+            ((TableRowSorter<DefaultTableModel>) historyShipmentSorter).allRowsChanged();
+        }
+        if (driverHistoryTable.getRowSorter() instanceof TableRowSorter<?> sorter) {
+            ((TableRowSorter<DefaultTableModel>) sorter).allRowsChanged();
+        }
+        if (driverRouteHistoryTable.getRowSorter() instanceof TableRowSorter<?> sorter) {
+            ((TableRowSorter<DefaultTableModel>) sorter).allRowsChanged();
         }
     }
 
@@ -692,6 +853,14 @@ public class App extends JFrame {
         customerTable.getColumnModel().getColumn(3).setCellRenderer(renderer);
         customerShipmentTable.getColumnModel().getColumn(8).setCellRenderer(renderer);
         customerShipmentTable.getColumnModel().getColumn(9).setCellRenderer(renderer);
+        historyCustomerTable.getColumnModel().getColumn(2).setCellRenderer(renderer);
+        historyCustomerTable.getColumnModel().getColumn(3).setCellRenderer(renderer);
+        historyShipmentTable.getColumnModel().getColumn(8).setCellRenderer(renderer);
+        historyShipmentTable.getColumnModel().getColumn(9).setCellRenderer(renderer);
+        driverHistoryTable.getColumnModel().getColumn(4).setCellRenderer(renderer);
+        driverHistoryTable.getColumnModel().getColumn(5).setCellRenderer(renderer);
+        driverRouteHistoryTable.getColumnModel().getColumn(6).setCellRenderer(renderer);
+        driverRouteHistoryTable.getColumnModel().getColumn(8).setCellRenderer(renderer);
     }
 
     /**
@@ -703,14 +872,19 @@ public class App extends JFrame {
         customerShipmentTableModel.setRowCount(0);
         customerShipmentsByName = new HashMap<>();
         Map<String, CustomerTotals> totalsByCustomer = new LinkedHashMap<>();
-        for (int routeIndex = 0; routeIndex < routeEstimates.size(); routeIndex++) {
-            GoogleMapsRouter.RouteEstimate estimate = routeEstimates.get(routeIndex);
+        for (int routeIndex = 0; routeIndex < loadedRoutes.size(); routeIndex++) {
+            GoogleMapsRouter.RouteEstimate estimate = routeIndex < routeEstimates.size()
+                    ? routeEstimates.get(routeIndex)
+                    : null;
+            List<ManifestImporter.StopSummary> routeStops = estimate == null
+                    ? loadedRoutes.get(routeIndex).stops()
+                    : estimate.stops();
             RevenueImporter.RouteRevenue routeRevenue = routeIndex < routeRevenues.size()
                     ? routeRevenues.get(routeIndex)
                     : null;
-            for (int stopIndex = 0; stopIndex < estimate.stops().size(); stopIndex++) {
-                ManifestImporter.StopSummary stop = estimate.stops().get(stopIndex);
-                GoogleMapsRouter.LegEstimate leg = stopIndex < estimate.legs().size()
+            for (int stopIndex = 0; stopIndex < routeStops.size(); stopIndex++) {
+                ManifestImporter.StopSummary stop = routeStops.get(stopIndex);
+                GoogleMapsRouter.LegEstimate leg = estimate != null && stopIndex < estimate.legs().size()
                         ? estimate.legs().get(stopIndex)
                         : null;
                 RevenueImporter.StopRevenue stopRevenue = routeRevenue == null
@@ -751,6 +925,211 @@ public class App extends JFrame {
         }));
         if (!totalsByCustomer.isEmpty() && customerTable.getRowCount() > 0) {
             customerTable.setRowSelectionInterval(0, 0);
+        }
+    }
+
+    /** Loads persisted latest-revision rows into the historical customer summary and detail hash map. */
+    private void loadHistoryReport() {
+        new SwingWorker<List<RouteHistoryStore.HistoricalShipment>, Void>() {
+            @Override
+            protected List<RouteHistoryStore.HistoricalShipment> doInBackground() throws Exception {
+                List<RouteHistoryStore.HistoricalShipment> shipments =
+                        RouteHistoryStore.forUserData().loadHistoricalShipments();
+                loadDriverHistoryReport();
+                return shipments;
+            }
+
+            @Override
+            protected void done() {
+                try {
+                    populateHistoryReport(get());
+                } catch (Exception exception) {
+                    Throwable cause = exception.getCause() == null ? exception : exception.getCause();
+                    historyCustomerTableModel.setRowCount(0);
+                    historyShipmentTableModel.setRowCount(0);
+                    statusLabel.setText("History unavailable: " + cause.getMessage());
+                }
+            }
+        }.execute();
+    }
+
+    /** Loads persisted route rows and builds the historical driver summary/details. */
+    private void loadDriverHistoryReport() {
+        try {
+            List<RouteHistoryStore.HistoricalRoute> routes =
+                    RouteHistoryStore.forUserData().loadHistoricalRoutes();
+            javax.swing.SwingUtilities.invokeLater(() -> populateDriverHistoryReport(routes));
+        } catch (SQLException exception) {
+            javax.swing.SwingUtilities.invokeLater(() -> {
+                driverHistoryTableModel.setRowCount(0);
+                driverRouteHistoryTableModel.setRowCount(0);
+                statusLabel.setText("Driver history unavailable: " + exception.getMessage());
+            });
+        }
+    }
+
+    /** Aggregates historical routes by driver and stores route details in a hash map. */
+    private void populateDriverHistoryReport(List<RouteHistoryStore.HistoricalRoute> routes) {
+        driverHistoryTableModel.setRowCount(0);
+        driverRouteHistoryTableModel.setRowCount(0);
+        historyRoutesByDriver = new HashMap<>();
+        Map<String, HistoricalDriverTotals> totals = new LinkedHashMap<>();
+        for (RouteHistoryStore.HistoricalRoute route : routes) {
+            String driver = route.driverName() == null || route.driverName().isBlank()
+                    ? "Unspecified"
+                    : route.driverName();
+            historyRoutesByDriver.computeIfAbsent(driver, ignored -> new ArrayList<>()).add(route);
+            totals.computeIfAbsent(driver, ignored -> new HistoricalDriverTotals()).add(route);
+        }
+        totals.forEach((driver, driverTotals) ->
+                driverHistoryTableModel.addRow(new Object[] {
+                        driver,
+                        SortableNumber.of(driverTotals.routeCount, Integer.toString(driverTotals.routeCount)),
+                        SortableNumber.of(driverTotals.totalSeconds,
+                                formatDuration(driverTotals.totalSeconds)),
+                        SortableNumber.pendingOr(!driverTotals.costComplete, driverTotals.costCents,
+                                driverTotals.costComplete
+                                        ? formatMoney(driverTotals.costCents / 100.0)
+                                        : "Pending"),
+                        FinancialValue.of(
+                                driverTotals.revenueCents,
+                                formatMoney(driverTotals.revenueCents / 100.0)
+                                        + (driverTotals.estimated ? " (est.)" : ""),
+                                driverTotals.estimated ? FinancialStatus.WARNING : FinancialStatus.POSITIVE,
+                                driverTotals.estimated ? 0 : 1),
+                        driverTotals.costComplete
+                                ? FinancialValue.of(
+                                        driverTotals.profitCents(),
+                                        formatMoney(driverTotals.profitCents() / 100.0)
+                                                + (driverTotals.estimated ? " (est.)" : ""),
+                                        driverTotals.estimated
+                                                ? FinancialStatus.WARNING
+                                                : driverTotals.profitCents() >= 0
+                                                        ? FinancialStatus.POSITIVE
+                                                        : FinancialStatus.NEGATIVE,
+                                        driverTotals.profitCents() >= 0 ? 1 : 0)
+                                : FinancialValue.pending(1)
+                }));
+        if (driverHistoryTableModel.getRowCount() > 0) {
+            driverHistoryTable.setRowSelectionInterval(0, 0);
+        }
+    }
+
+    /** Populates the lower route table for the selected historical driver. */
+    private void showDriverHistoryRoutes(String driver) {
+        driverRouteHistoryTableModel.setRowCount(0);
+        for (RouteHistoryStore.HistoricalRoute route
+                : historyRoutesByDriver.getOrDefault(driver, List.of())) {
+            boolean estimated = route.estimatedShipments() > 0;
+            driverRouteHistoryTableModel.addRow(new Object[] {
+                    route.routeName(),
+                    route.manifestDate(),
+                    SortableNumber.of(route.revenueRevision(), Integer.toString(route.revenueRevision())),
+                    SortableNumber.of(route.distanceMeters(), formatMiles(route.distanceMeters())),
+                    SortableNumber.of(route.driveSeconds(), formatDuration(route.driveSeconds())),
+                    SortableNumber.of(route.totalSeconds(), formatDuration(route.totalSeconds())),
+                    FinancialValue.of(
+                            route.revenueCents(),
+                            formatMoney(route.revenueCents() / 100.0) + (estimated ? " (est.)" : ""),
+                            estimated ? FinancialStatus.WARNING : FinancialStatus.POSITIVE,
+                            estimated ? 0 : 1),
+                    SortableNumber.pendingOr(route.costCents() == null,
+                            route.costCents() == null ? 0 : route.costCents(),
+                            route.costCents() == null ? "Pending" : formatMoney(route.costCents() / 100.0)),
+                    route.profitCents() == null
+                            ? FinancialValue.pending(1)
+                            : FinancialValue.of(
+                                    route.profitCents(),
+                                    formatMoney(route.profitCents() / 100.0) + (estimated ? " (est.)" : ""),
+                                    estimated
+                                            ? FinancialStatus.WARNING
+                                            : route.profitCents() >= 0
+                                                    ? FinancialStatus.POSITIVE
+                                                    : FinancialStatus.NEGATIVE,
+                                    route.profitCents() >= 0 ? 1 : 0),
+                    SortableNumber.of(route.unmatchedShipments(),
+                            Integer.toString(route.unmatchedShipments()))
+            });
+        }
+    }
+
+    /** Aggregates persisted rows by customer and selects the first customer after refresh. */
+    private void populateHistoryReport(List<RouteHistoryStore.HistoricalShipment> shipments) {
+        historyCustomerTableModel.setRowCount(0);
+        historyShipmentTableModel.setRowCount(0);
+        historyShipmentsByCustomer = new HashMap<>();
+        Map<String, HistoricalCustomerTotals> totals = new LinkedHashMap<>();
+        for (RouteHistoryStore.HistoricalShipment shipment : shipments) {
+            String customer = shipment.customer() == null || shipment.customer().isBlank()
+                    ? "Unspecified"
+                    : shipment.customer();
+            historyShipmentsByCustomer.computeIfAbsent(customer, ignored -> new ArrayList<>()).add(shipment);
+            totals.computeIfAbsent(customer, ignored -> new HistoricalCustomerTotals()).add(shipment);
+        }
+        totals.forEach((customer, customerTotals) -> historyCustomerTableModel.addRow(new Object[] {
+                customer,
+                SortableNumber.pendingOr(!customerTotals.costComplete, customerTotals.costCents,
+                        customerTotals.costComplete ? formatMoney(customerTotals.costCents / 100.0) : "Pending"),
+                FinancialValue.of(
+                        customerTotals.revenueCents,
+                        formatMoney(customerTotals.revenueCents / 100.0)
+                                + (customerTotals.estimated ? " (est.)" : ""),
+                        customerTotals.estimated ? FinancialStatus.WARNING : FinancialStatus.POSITIVE,
+                        customerTotals.estimated ? 0 : 1),
+                customerTotals.costComplete
+                        ? FinancialValue.of(
+                                customerTotals.profitCents(),
+                                formatMoney(customerTotals.profitCents() / 100.0)
+                                        + (customerTotals.estimated ? " (est.)" : ""),
+                                customerTotals.estimated
+                                        ? FinancialStatus.WARNING
+                                        : customerTotals.profitCents() >= 0
+                                                ? FinancialStatus.POSITIVE
+                                                : FinancialStatus.NEGATIVE,
+                                customerTotals.profitCents() >= 0 ? 1 : 0)
+                        : FinancialValue.pending(1)
+        }));
+        if (historyCustomerTableModel.getRowCount() > 0) {
+            historyCustomerTable.setRowSelectionInterval(0, 0);
+        }
+    }
+
+    /** Populates historical shipment rows for the selected customer from the indexed hash map. */
+    private void showHistoryShipments(String customer) {
+        historyShipmentTableModel.setRowCount(0);
+        for (RouteHistoryStore.HistoricalShipment shipment
+                : historyShipmentsByCustomer.getOrDefault(customer, List.of())) {
+            boolean estimated = shipment.estimatedShipments() > 0;
+            FinancialValue revenue = FinancialValue.of(
+                    shipment.revenueCents(),
+                    formatMoney(shipment.revenueCents() / 100.0) + (estimated ? " (est.)" : ""),
+                    estimated ? FinancialStatus.WARNING : FinancialStatus.POSITIVE,
+                    estimated ? 0 : 1);
+            FinancialValue profit = shipment.costCents() == null
+                    ? FinancialValue.pending(1)
+                    : FinancialValue.of(
+                            shipment.revenueCents() - shipment.costCents(),
+                            formatMoney((shipment.revenueCents() - shipment.costCents()) / 100.0)
+                                    + (estimated ? " (est.)" : ""),
+                            estimated
+                                    ? FinancialStatus.WARNING
+                                    : shipment.revenueCents() >= shipment.costCents()
+                                            ? FinancialStatus.POSITIVE
+                                            : FinancialStatus.NEGATIVE,
+                            shipment.revenueCents() >= shipment.costCents() ? 1 : 0);
+            historyShipmentTableModel.addRow(new Object[] {
+                    customer,
+                    shipment.address(),
+                    shipment.shipmentReferences(),
+                    shipment.serviceTypes(),
+                    SortableNumber.of(shipment.shipmentCount(), Integer.toString(shipment.shipmentCount())),
+                    SortableNumber.of(shipment.estimatedStopMinutes(),
+                            formatMinutes(shipment.estimatedStopMinutes())),
+                    SortableNumber.of(shipment.distanceMeters(), formatMiles(shipment.distanceMeters())),
+                    SortableNumber.of(shipment.durationSeconds(), formatDuration(shipment.durationSeconds())),
+                    revenue,
+                    profit
+            });
         }
     }
 
@@ -813,6 +1192,56 @@ public class App extends JFrame {
         }
 
         /** Returns aggregated customer revenue minus aggregated customer cost in cents. */
+        long profitCents() {
+            return revenueCents - costCents;
+        }
+    }
+
+    private static final class HistoricalCustomerTotals {
+        private long costCents;
+        private long revenueCents;
+        private boolean costComplete = true;
+        private boolean estimated;
+
+        /** Adds one persisted routed stop to the historical customer aggregate. */
+        void add(RouteHistoryStore.HistoricalShipment shipment) {
+            if (shipment.costCents() == null) {
+                costComplete = false;
+            } else {
+                costCents += shipment.costCents();
+            }
+            revenueCents += shipment.revenueCents();
+            estimated |= shipment.estimatedShipments() > 0;
+        }
+
+        /** Returns aggregated historical revenue minus available cost. */
+        long profitCents() {
+            return revenueCents - costCents;
+        }
+    }
+
+    private static final class HistoricalDriverTotals {
+        private int routeCount;
+        private long totalSeconds;
+        private long costCents;
+        private long revenueCents;
+        private boolean costComplete = true;
+        private boolean estimated;
+
+        /** Adds one persisted route to the historical driver aggregate. */
+        void add(RouteHistoryStore.HistoricalRoute route) {
+            routeCount++;
+            totalSeconds += route.totalSeconds();
+            if (route.costCents() == null) {
+                costComplete = false;
+            } else {
+                costCents += route.costCents();
+            }
+            revenueCents += route.revenueCents();
+            estimated |= route.estimatedShipments() > 0;
+        }
+
+        /** Returns aggregated historical revenue minus available route cost. */
         long profitCents() {
             return revenueCents - costCents;
         }
@@ -895,10 +1324,7 @@ public class App extends JFrame {
      * Truck fuel efficiency is fixed at 8 miles per gallon.
      */
     static double calculateDriverCost(long distanceMeters, long totalSeconds, double dieselPricePerGallon) {
-        double miles = distanceMeters / 1609.344;
-        double hours = totalSeconds / 3600.0;
-        double fuelCostPerMile = dieselPricePerGallon / TRUCK_MILES_PER_GALLON;
-        return miles * (fuelCostPerMile + VEHICLE_COST_PER_MILE) + hours * DRIVER_COST_PER_HOUR;
+        return CostModel.calculate(distanceMeters, totalSeconds, dieselPricePerGallon);
     }
 
     /** Formats an amount as US currency with two decimal places. */
@@ -908,7 +1334,11 @@ public class App extends JFrame {
 
     private record ImportResult(List<ManifestImporter.RouteSummary> routes,
             List<GoogleMapsRouter.RouteEstimate> routeEstimates, LouisianaDieselPrice.Price dieselPrice,
-            String routingError, String dieselError) {
+            String manifestImportId, String routingError, String dieselError, String persistenceError) {
+    }
+
+    private record RevenueLoadResult(List<RevenueImporter.RouteRevenue> routeRevenues,
+            String revenueImportId, String persistenceError) {
     }
 
     private record RevenueSummary(int matched, int unmatched) {
