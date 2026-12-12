@@ -24,9 +24,10 @@ mvn compile exec:java
 ```
 
 The application calculates real driving distance and traffic-aware drive time for every route. It starts
-at `7 Middle Access Road, Kenner, LA 70062`, follows each manifest stop in listed order, and calculates
-the final return to that address. Duplicate destinations resolved by Google Maps to the same place are
-counted as one stop. The API key is read from the environment and is not stored in the project.
+at the address entered in the **Start / return** field, follows each manifest stop in listed order, and
+calculates the final return to that address. Google Maps must successfully validate the address before
+the manifest is processed. Duplicate destinations resolved by Google Maps to the same place are counted
+as one stop. The API key is read from the environment and is not stored in the project.
 
 ## Louisiana Diesel Price
 

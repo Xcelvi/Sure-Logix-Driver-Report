@@ -1,4 +1,5 @@
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -186,7 +187,7 @@ class ManifestImporterTest {
                 """);
         List<ManifestImporter.RouteSummary> routes = ManifestImporter.read(manifest);
         GoogleMapsRouter.RouteEstimate estimate = new GoogleMapsRouter.RouteEstimate(
-                routes.get(0),
+                routes.get(0), "7 Test Depot, Kenner, LA 70062",
                 routes.get(0).stops(),
                 List.of(
                         new GoogleMapsRouter.LegEstimate("10 Main St", 1609, 600),
@@ -195,9 +196,14 @@ class ManifestImporterTest {
         LouisianaDieselPrice.Price diesel = new LouisianaDieselPrice.Price(
                 5.0, "gallon", "DIESEL_RETAIL_STATE_LA_USD", "test", "2026-12-10");
 
-        String manifestId = store.saveManifest(manifest, routes, List.of(estimate), diesel);
-        String repeatedManifestId = store.saveManifest(manifest, routes, List.of(estimate), diesel);
+        String manifestId = store.saveManifest(
+                manifest, routes, List.of(estimate), diesel, "7 Test Depot, Kenner, LA 70062");
+        String repeatedManifestId = store.saveManifest(
+                manifest, routes, List.of(estimate), diesel, "7 Test Depot, Kenner, LA 70062");
         assertEquals(manifestId, repeatedManifestId);
+        String differentOriginId = store.saveManifest(
+                manifest, routes, List.of(estimate), diesel, "8 Different Depot, Kenner, LA 70062");
+        assertNotEquals(manifestId, differentOriginId);
         store.saveRevenue(firstRevenue, manifestId, RevenueImporter.allocate(firstRevenue, routes));
         store.saveRevenue(firstRevenue, manifestId, RevenueImporter.allocate(firstRevenue, routes));
         store.saveRevenue(secondRevenue, manifestId, RevenueImporter.allocate(secondRevenue, routes));
@@ -224,7 +230,7 @@ class ManifestImporterTest {
                 ResultSet manifestImports = connection.createStatement().executeQuery(
                         "SELECT COUNT(*) FROM manifest_imports")) {
             assertEquals(true, manifestImports.next());
-            assertEquals(1, manifestImports.getInt(1));
+            assertEquals(2, manifestImports.getInt(1));
             assertEquals(true, revisionCount.next());
             assertEquals(2, revisionCount.getInt(1));
             assertEquals(2, revisionCount.getInt(2));
@@ -236,7 +242,7 @@ class ManifestImporterTest {
             assertEquals(2, latestRevenue.getInt(1));
             assertEquals(12500, latestRevenue.getLong(2));
             assertEquals(true, routedStops.next());
-            assertEquals(1, routedStops.getInt(1));
+            assertEquals(2, routedStops.getInt(1));
             assertEquals(1609, routedStops.getLong(2));
         }
     }

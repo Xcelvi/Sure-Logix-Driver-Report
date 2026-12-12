@@ -30,6 +30,7 @@ import javax.swing.JScrollPane;
 import javax.swing.JSplitPane;
 import javax.swing.JTable;
 import javax.swing.JTabbedPane;
+import javax.swing.JTextField;
 import javax.swing.SwingConstants;
 import javax.swing.SwingWorker;
 import javax.swing.TransferHandler;
@@ -120,6 +121,7 @@ public class App extends JFrame {
     private final JTable driverHistoryTable = new JTable(driverHistoryTableModel);
     private final JTable driverRouteHistoryTable = new JTable(driverRouteHistoryTableModel);
     private final JButton importRevenueButton = new JButton("Import revenue");
+    private final JTextField originAddressField = new JTextField(24);
     private final JComboBox<String> financialSortMode = new JComboBox<>(
             new String[] { "Amount", "Status / Color" });
     private final JLabel statusLabel = new JLabel("Drop a manifest here or choose a file to begin.");
@@ -174,6 +176,9 @@ public class App extends JFrame {
         });
         JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
         actions.setOpaque(false);
+        originAddressField.setToolTipText("Starting address; every route returns here");
+        actions.add(new JLabel("Start / return:"));
+        actions.add(originAddressField);
         actions.add(new JLabel("Financial sort:"));
         actions.add(financialSortMode);
         actions.add(importButton);
@@ -295,12 +300,15 @@ public class App extends JFrame {
      * UI state remains usable when Google or fuel APIs are unavailable.
      */
     private void loadManifest(Path path, Path revenuePathToLoadAfterward) {
+        final String requestedOrigin = originAddressField.getText().trim();
         statusLabel.setText("Reading " + path.getFileName() + " and calculating routes...");
         new SwingWorker<ImportResult, Void>() {
             /** Performs file parsing and both external API calls away from the Swing UI thread. */
             @Override
             protected ImportResult doInBackground() throws Exception {
                 List<ManifestImporter.RouteSummary> routes = ManifestImporter.read(path);
+                GoogleMapsRouter router = GoogleMapsRouter.fromEnvironment(requestedOrigin);
+                String validatedOrigin = router.validateOrigin();
                 LouisianaDieselPrice.Price dieselPrice = null;
                 String dieselError = null;
                 try {
@@ -314,7 +322,6 @@ public class App extends JFrame {
                 List<GoogleMapsRouter.RouteEstimate> estimates = List.of();
                 String routingError = null;
                 try {
-                    GoogleMapsRouter router = GoogleMapsRouter.fromEnvironment();
                     List<GoogleMapsRouter.RouteEstimate> calculated = new ArrayList<>();
                     for (ManifestImporter.RouteSummary route : routes) {
                         calculated.add(router.calculate(route));
@@ -330,7 +337,7 @@ public class App extends JFrame {
                 String persistenceError = null;
                 try {
                     manifestImportId = RouteHistoryStore.forUserData()
-                            .saveManifest(path, routes, estimates, dieselPrice);
+                            .saveManifest(path, routes, estimates, dieselPrice, validatedOrigin);
                 } catch (SQLException exception) {
                     persistenceError = exception.getMessage();
                 }
@@ -661,7 +668,7 @@ public class App extends JFrame {
         if (estimate != null && !estimate.legs().isEmpty()) {
             GoogleMapsRouter.LegEstimate returnLeg = estimate.legs().get(estimate.legs().size() - 1);
             stopTableModel.addRow(new Object[] {
-                    "Depot", "Return to " + GoogleMapsRouter.DEPOT_ADDRESS, "", "Depot return",
+                    "Origin", "Return to " + estimate.originAddress(), "", "Origin return",
                     SortableNumber.pendingValue(), SortableNumber.pendingValue(),
                     SortableNumber.of(returnLeg.distanceMeters(), formatMiles(returnLeg.distanceMeters())),
                     SortableNumber.of(returnLeg.durationSeconds(), formatDuration(returnLeg.durationSeconds())),

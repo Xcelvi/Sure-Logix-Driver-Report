@@ -17,8 +17,6 @@ import java.util.Locale;
 import java.util.Set;
 
 final class GoogleMapsRouter {
-    static final String DEPOT_ADDRESS = "7 Middle Access Road, Kenner, LA 70062";
-
     private static final URI ROUTES_ENDPOINT = URI.create("https://routes.googleapis.com/directions/v2:computeRoutes");
     private static final String FIELD_MASK = "routes.legs.distanceMeters,routes.legs.duration,geocodingResults";
     private static final int MAX_INTERMEDIATE_WAYPOINTS = 25;
@@ -26,26 +24,57 @@ final class GoogleMapsRouter {
 
     private final String apiKey;
     private final HttpClient httpClient;
+    private final String originAddress;
 
     /** Creates a router with a standard HTTP client and connection timeout. */
-    GoogleMapsRouter(String apiKey) {
-        this(apiKey, HttpClient.newBuilder()
+    GoogleMapsRouter(String apiKey, String originAddress) {
+        this(apiKey, originAddress, HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(15))
                 .build());
     }
 
     /** Validates the API key and accepts an injectable HTTP client for testing. */
-    GoogleMapsRouter(String apiKey, HttpClient httpClient) {
+    GoogleMapsRouter(String apiKey, String originAddress, HttpClient httpClient) {
         if (apiKey == null || apiKey.isBlank()) {
             throw new IllegalStateException("GOOGLE_MAPS_API_KEY is not set.");
         }
+        if (originAddress == null || originAddress.isBlank()) {
+            throw new IllegalArgumentException("Enter a starting address before importing the manifest.");
+        }
         this.apiKey = apiKey;
+        this.originAddress = originAddress.trim();
         this.httpClient = httpClient;
     }
 
-    /** Creates a router from the GOOGLE_MAPS_API_KEY environment variable. */
-    static GoogleMapsRouter fromEnvironment() {
-        return new GoogleMapsRouter(System.getenv("GOOGLE_MAPS_API_KEY"));
+    /** Creates a router from the API-key environment variable and the supplied starting address. */
+    static GoogleMapsRouter fromEnvironment(String originAddress) {
+        return new GoogleMapsRouter(System.getenv("GOOGLE_MAPS_API_KEY"), originAddress);
+    }
+
+    /** Validates the starting address by requiring a Google place ID for it. */
+    String validateOrigin() throws IOException, InterruptedException {
+        JsonObject body = new JsonObject();
+        body.add("origin", waypoint(originAddress));
+        body.add("destination", waypoint(originAddress));
+        body.addProperty("travelMode", "DRIVE");
+        HttpRequest request = HttpRequest.newBuilder(ROUTES_ENDPOINT)
+                .timeout(Duration.ofSeconds(30))
+                .header("Content-Type", "application/json")
+                .header("X-Goog-Api-Key", apiKey)
+                .header("X-Goog-FieldMask", "geocodingResults.origin")
+                .POST(HttpRequest.BodyPublishers.ofString(GSON.toJson(body)))
+                .build();
+        HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+        JsonObject payload = JsonParser.parseString(response.body()).getAsJsonObject();
+        if (response.statusCode() < 200 || response.statusCode() >= 300) {
+            throw new IOException(routeError(payload, response.statusCode()));
+        }
+        List<String> placeIds = parsePlaceIds(payload, 2);
+        if (placeIds.get(0) == null || placeIds.get(0).isBlank()) {
+            throw new IllegalArgumentException("Google Maps could not validate the starting address: "
+                    + originAddress);
+        }
+        return originAddress;
     }
 
     /**
@@ -65,16 +94,17 @@ final class GoogleMapsRouter {
         RouteRun finalRun = uniqueAddresses.equals(stopAddresses)
                 ? initialRun
                 : calculateAddresses(uniqueAddresses);
-        return new RouteEstimate(route, mergeStops(route.stops(), uniqueIndexes, initialRun.placeIds()),
+        return new RouteEstimate(route, originAddress,
+                mergeStops(route.stops(), uniqueIndexes, initialRun.placeIds()),
                 finalRun.legs());
     }
 
     /** Routes all addresses while splitting requests at Google's intermediate-waypoint limit. */
     private RouteRun calculateAddresses(List<String> stopAddresses) throws IOException, InterruptedException {
         List<String> nodes = new ArrayList<>();
-        nodes.add(DEPOT_ADDRESS);
+        nodes.add(originAddress);
         nodes.addAll(stopAddresses);
-        nodes.add(DEPOT_ADDRESS);
+        nodes.add(originAddress);
 
         List<LegEstimate> legs = new ArrayList<>();
         List<String> placeIds = new ArrayList<>(nodes.size());
@@ -220,10 +250,10 @@ final class GoogleMapsRouter {
             }
             return all;
         }
-        String depotPlaceId = nodePlaceIds.get(0);
+        String originPlaceId = nodePlaceIds.get(0);
         Set<String> visitedPlaces = new HashSet<>();
-        if (depotPlaceId != null) {
-            visitedPlaces.add(depotPlaceId);
+        if (originPlaceId != null) {
+            visitedPlaces.add(originPlaceId);
         }
         Set<String> visitedAddresses = new LinkedHashSet<>();
         List<Integer> unique = new ArrayList<>();
@@ -346,7 +376,8 @@ final class GoogleMapsRouter {
     record LegEstimate(String destinationAddress, long distanceMeters, long durationSeconds) {
     }
 
-    record RouteEstimate(ManifestImporter.RouteSummary route, List<ManifestImporter.StopSummary> stops,
+    record RouteEstimate(ManifestImporter.RouteSummary route, String originAddress,
+            List<ManifestImporter.StopSummary> stops,
             List<LegEstimate> legs) {
         /** Sums driving distance across all route legs. */
         long totalDistanceMeters() {

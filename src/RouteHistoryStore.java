@@ -16,7 +16,7 @@ import java.util.UUID;
 import java.util.ArrayList;
 
 final class RouteHistoryStore {
-    private static final int SCHEMA_VERSION = 1;
+    private static final int SCHEMA_VERSION = 2;
     private final Path databasePath;
 
     /** Opens a local database and ensures the versioned schema exists. */
@@ -49,18 +49,19 @@ final class RouteHistoryStore {
             Path sourcePath,
             List<ManifestImporter.RouteSummary> routes,
             List<GoogleMapsRouter.RouteEstimate> routeEstimates,
-            LouisianaDieselPrice.Price dieselPrice) throws SQLException {
+            LouisianaDieselPrice.Price dieselPrice,
+            String originAddress) throws SQLException {
         String importId = uuid();
         try (Connection connection = open()) {
             connection.setAutoCommit(false);
             try {
                 String sourceHash = sha256(sourcePath);
-                String existingImportId = existingManifestImport(connection, sourceHash);
+                String existingImportId = existingManifestImport(connection, sourceHash, originAddress);
                 if (existingImportId != null) {
                     connection.commit();
                     return existingImportId;
                 }
-                insertManifestImport(connection, importId, sourcePath, sourceHash, dieselPrice);
+                insertManifestImport(connection, importId, sourcePath, sourceHash, dieselPrice, originAddress);
                 for (int routeIndex = 0; routeIndex < routes.size(); routeIndex++) {
                     GoogleMapsRouter.RouteEstimate estimate = routeIndex < routeEstimates.size()
                             ? routeEstimates.get(routeIndex)
@@ -328,9 +329,17 @@ final class RouteHistoryStore {
                         diesel_updated_at TEXT,
                         miles_per_gallon REAL NOT NULL,
                         vehicle_cost_per_mile REAL NOT NULL,
-                        driver_cost_per_hour REAL NOT NULL
+                        driver_cost_per_hour REAL NOT NULL,
+                        origin_address TEXT
                     )
                     """);
+            try {
+                statement.executeUpdate("ALTER TABLE manifest_imports ADD COLUMN origin_address TEXT");
+            } catch (SQLException exception) {
+                if (!exception.getMessage().contains("duplicate column name")) {
+                    throw exception;
+                }
+            }
             statement.executeUpdate("""
                     CREATE TABLE IF NOT EXISTS routes (
                         id TEXT PRIMARY KEY,
@@ -495,13 +504,13 @@ final class RouteHistoryStore {
 
     /** Inserts the source-file identity and all pricing assumptions for one manifest. */
     private void insertManifestImport(Connection connection, String importId, Path sourcePath,
-            String sourceHash, LouisianaDieselPrice.Price dieselPrice) throws SQLException {
+            String sourceHash, LouisianaDieselPrice.Price dieselPrice, String originAddress) throws SQLException {
         try (PreparedStatement statement = connection.prepareStatement("""
                 INSERT INTO manifest_imports (
                     id, source_filename, source_sha256, imported_at, diesel_price_per_gallon,
                     diesel_source, diesel_updated_at, miles_per_gallon, vehicle_cost_per_mile,
-                    driver_cost_per_hour
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    driver_cost_per_hour, origin_address
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """)) {
             statement.setString(1, importId);
             statement.setString(2, sourcePath.getFileName().toString());
@@ -513,6 +522,7 @@ final class RouteHistoryStore {
             statement.setDouble(8, CostModel.TRUCK_MILES_PER_GALLON);
             statement.setDouble(9, CostModel.VEHICLE_COST_PER_MILE);
             statement.setDouble(10, CostModel.DRIVER_COST_PER_HOUR);
+            statement.setString(11, originAddress);
             statement.executeUpdate();
         }
     }
@@ -678,11 +688,16 @@ final class RouteHistoryStore {
                 manifestImportId);
     }
 
-    private static String existingManifestImport(Connection connection, String sourceHash)
+    private static String existingManifestImport(Connection connection, String sourceHash, String originAddress)
             throws SQLException {
         try (PreparedStatement statement = connection.prepareStatement(
-                "SELECT id FROM manifest_imports WHERE source_sha256 = ? ORDER BY imported_at DESC LIMIT 1")) {
+                """
+                SELECT id FROM manifest_imports
+                WHERE source_sha256 = ? AND origin_address = ?
+                ORDER BY imported_at DESC LIMIT 1
+                """)) {
             statement.setString(1, sourceHash);
+            statement.setString(2, originAddress);
             try (ResultSet results = statement.executeQuery()) {
                 return results.next() ? results.getString(1) : null;
             }
